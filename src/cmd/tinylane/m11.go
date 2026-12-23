@@ -47,13 +47,21 @@ var updHelperScript []byte
 // 更新签名公钥（ed25519，原始 32 字节 base64）。私钥只在作者本地离线签名，不放仓库也不放 Actions Secret。
 const updPubKeyB64 = "vhFLnHxnQ4g3mnGRf8Yjw/mB7myftoeGWXyyasc2eKI="
 
-var updPubKey = func() ed25519.PublicKey {
-	b, err := base64.StdEncoding.DecodeString(updPubKeyB64)
+// 测试版专用签名公钥（仅在开启「接收测试版推送」且目标为 Pre-release 时允许验签，绝不可用于正式版）。
+const updBetaPubKeyB64 = "uC634OKfjMvjM3rVUrovjvaZbmx9FBoEEWp8zA4w7yg="
+
+func mustPubKey(b64 string) ed25519.PublicKey {
+	b, err := base64.StdEncoding.DecodeString(b64)
 	if err != nil || len(b) != ed25519.PublicKeySize {
 		panic("updPubKey")
 	}
 	return ed25519.PublicKey(b)
-}()
+}
+
+var (
+	updPubKey     = mustPubKey(updPubKeyB64)
+	updBetaPubKey = mustPubKey(updBetaPubKeyB64)
+)
 
 const (
 	updCheckS     = 180      // 自检时长
@@ -160,6 +168,16 @@ func verifySums(sums, sig []byte, pub ed25519.PublicKey) error {
 		return errors.New("签名校验没通过（文件可能被篡改，或不是官方发布的）")
 	}
 	return nil
+}
+
+// verifySumsForRelease：正式版只认主公钥；测试版（Pre-release）同时认主公钥或测试版专用公钥。
+func verifySumsForRelease(sums, sig []byte, prerelease bool, stablePub, betaPub ed25519.PublicKey) error {
+	if err := verifySums(sums, sig, stablePub); err == nil {
+		return nil
+	} else if !prerelease || len(betaPub) != ed25519.PublicKeySize {
+		return err
+	}
+	return verifySums(sums, sig, betaPub)
 }
 
 func parseSums(b []byte) map[string]string {
@@ -803,7 +821,11 @@ func (u *Updater) Check(ctx context.Context) error {
 	old := u.st.Latest
 	u.st.Latest = r
 	if cmpVer(r.Ver, u.ver) > 0 && (old == nil || old.Ver != r.Ver) {
-		go u.event("system", "发现新版本 v"+r.Ver+"（当前 "+u.ver+"）")
+		if r.Prerelease {
+			go u.event("system", "发现新测试版 v"+r.Ver+"（当前 "+u.ver+"）")
+		} else {
+			go u.event("system", "发现新版本 v"+r.Ver+"（当前 "+u.ver+"）")
+		}
 	}
 	u.saveState()
 	return nil
@@ -827,6 +849,9 @@ func (u *Updater) download(ctx context.Context, r *relInfo, name string, prog fu
 	if r.Missing != "" {
 		return "", "", 0, fmt.Errorf("v%s 缺少 %s，不能自动更新", r.Ver, r.Missing)
 	}
+	if r.Prerelease && !u.betaOn() {
+		return "", "", 0, errors.New("未开启「接收测试版推送」，已拒绝安装测试版")
+	}
 	sums, err := u.getSmall(ctx, r.SumsURL)
 	if err != nil {
 		return "", "", 0, fmt.Errorf("下载签名清单失败：%s", updShortErr(err))
@@ -835,7 +860,7 @@ func (u *Updater) download(ctx context.Context, r *relInfo, name string, prog fu
 	if err != nil {
 		return "", "", 0, fmt.Errorf("下载签名失败：%s", updShortErr(err))
 	}
-	if err := verifySums(sums, sig, updPubKey); err != nil {
+	if err := verifySumsForRelease(sums, sig, r.Prerelease, updPubKey, updBetaPubKey); err != nil {
 		return "", "", 0, err
 	}
 	sm := parseSums(sums)

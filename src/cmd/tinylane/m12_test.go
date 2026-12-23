@@ -1,6 +1,8 @@
 package main
 
 import (
+	"crypto/ed25519"
+	"encoding/base64"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -197,5 +199,26 @@ func TestBetaChannelSemverAndTag(t *testing.T) {
 	}
 	if !(cmpVer("0.5.0-m1", "0.5.0-beta1") < 0 && cmpVer("0.5.0-beta1", "0.5.0-rc1") < 0 && cmpVer("0.5.0-rc1", "0.5.0") < 0) {
 		t.Fatalf("prerelease semver ordering wrong")
+	}
+	if len(updBetaPubKey) != ed25519.PublicKeySize || updBetaPubKeyB64 == updPubKeyB64 {
+		t.Fatalf("beta public key misconfigured")
+	}
+	// 验证双公钥隔离：测试版私钥签出的包只能用于 prerelease，绝不能通过正式版验签
+	stablePub, stablePriv, _ := ed25519.GenerateKey(nil)
+	betaPub, betaPriv, _ := ed25519.GenerateKey(nil)
+	sums := []byte("0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef  tinylane-0.5.0-linux-arm64\n")
+	betaSig := []byte(base64.StdEncoding.EncodeToString(ed25519.Sign(betaPriv, sums)))
+	stableSig := []byte(base64.StdEncoding.EncodeToString(ed25519.Sign(stablePriv, sums)))
+	if err := verifySumsForRelease(sums, betaSig, false, stablePub, betaPub); err == nil {
+		t.Fatalf("formal release must reject beta signature")
+	}
+	if err := verifySumsForRelease(sums, betaSig, true, stablePub, betaPub); err != nil {
+		t.Fatalf("prerelease should accept beta signature: %v", err)
+	}
+	if err := verifySumsForRelease(sums, stableSig, false, stablePub, betaPub); err != nil {
+		t.Fatalf("formal release should accept stable signature: %v", err)
+	}
+	if err := verifySumsForRelease(sums, stableSig, true, stablePub, betaPub); err != nil {
+		t.Fatalf("prerelease should also accept stable signature: %v", err)
 	}
 }

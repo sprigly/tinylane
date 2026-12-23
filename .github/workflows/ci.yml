@@ -71,6 +71,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GOARCH: arm64
           PUB_B64: vhFLnHxnQ4g3mnGRf8Yjw/mB7myftoeGWXyyasc2eKI=
+          BETA_PUB_B64: uC634OKfjMvjM3rVUrovjvaZbmx9FBoEEWp8zA4w7yg=
+          BETA_SIGN_KEY: ${{ secrets.BETA_SIGN_KEY }}
         run: |
           VER=$(sed -n 's/^const tlVersion = "\(.*\)"$/\1/p' src/cmd/tinylane/main.go)
           case "$VER" in
@@ -83,7 +85,7 @@ jobs:
           cp "$RUNNER_TEMP/tinylane-ci-linux-${GOARCH}.gz" "$RUNNER_TEMP/beta-dist/tinylane-${VER}-linux-${GOARCH}.gz"
           (cd "$RUNNER_TEMP/beta-dist" && sha256sum "tinylane-${VER}-linux-${GOARCH}" "tinylane-${VER}-linux-${GOARCH}.gz" > "SHA256SUMS-${GOARCH}.txt")
           SIG_DIR="release-sigs/${TAG}"
-          SIGNED_NOTE="（未附离线签名：可手动下载测试；补齐 release-sigs/${TAG}/ 签名后，在面板开启「接收测试版推送」即可一键更新）"
+          SIGNED_NOTE="（未附签名：可手动下载测试；配置仓库 Secret BETA_SIGN_KEY 或补齐 release-sigs/${TAG}/ 签名后即可面板一键安装）"
           if [ -f "${SIG_DIR}/SHA256SUMS-${GOARCH}.txt" ] && [ -f "${SIG_DIR}/SHA256SUMS-${GOARCH}.txt.sig" ]; then
             if cmp -s "$RUNNER_TEMP/beta-dist/SHA256SUMS-${GOARCH}.txt" "${SIG_DIR}/SHA256SUMS-${GOARCH}.txt"; then
               { printf '\060\052\060\005\006\003\053\145\160\003\041\000'; echo "$PUB_B64" | base64 -d; } > "$RUNNER_TEMP/pub.der"
@@ -91,9 +93,19 @@ jobs:
               base64 -d "${SIG_DIR}/SHA256SUMS-${GOARCH}.txt.sig" > "$RUNNER_TEMP/sig.bin"
               if openssl pkeyutl -verify -pubin -inkey "$RUNNER_TEMP/pub.pem" -rawin -in "${SIG_DIR}/SHA256SUMS-${GOARCH}.txt" -sigfile "$RUNNER_TEMP/sig.bin"; then
                 cp "${SIG_DIR}/SHA256SUMS-${GOARCH}.txt.sig" "$RUNNER_TEMP/beta-dist/"
-                SIGNED_NOTE="（已通过 Ed25519 官方签名校验：在面板开启「接收测试版推送」即可一键更新）"
+                SIGNED_NOTE="（已通过主 Ed25519 官方签名校验：在面板开启「接收测试版推送」即可一键更新）"
               fi
             fi
+          elif [ -n "${BETA_SIGN_KEY:-}" ]; then
+            printf '%s\n' "$BETA_SIGN_KEY" > "$RUNNER_TEMP/beta.key"
+            chmod 600 "$RUNNER_TEMP/beta.key"
+            openssl pkeyutl -sign -inkey "$RUNNER_TEMP/beta.key" -rawin -in "$RUNNER_TEMP/beta-dist/SHA256SUMS-${GOARCH}.txt" | base64 -w0 > "$RUNNER_TEMP/beta-dist/SHA256SUMS-${GOARCH}.txt.sig"
+            rm -f "$RUNNER_TEMP/beta.key"
+            { printf '\060\052\060\005\006\003\053\145\160\003\041\000'; echo "$BETA_PUB_B64" | base64 -d; } > "$RUNNER_TEMP/bpub.der"
+            openssl pkey -pubin -inform DER -in "$RUNNER_TEMP/bpub.der" -out "$RUNNER_TEMP/bpub.pem"
+            base64 -d "$RUNNER_TEMP/beta-dist/SHA256SUMS-${GOARCH}.txt.sig" > "$RUNNER_TEMP/bsig.bin"
+            openssl pkeyutl -verify -pubin -inkey "$RUNNER_TEMP/bpub.pem" -rawin -in "$RUNNER_TEMP/beta-dist/SHA256SUMS-${GOARCH}.txt" -sigfile "$RUNNER_TEMP/bsig.bin"
+            SIGNED_NOTE="（已通过测试版专用 Ed25519 签名校验：在面板开启「接收测试版推送」即可一键更新）"
           fi
           NOTES=$(printf '## TinyLane %s（测试版）\n\n由 `beta` 分支 CI 自动构建（commit `%s`）%s\n\n```text\n%s\n```\n' \
             "$TAG" "${GITHUB_SHA:0:7}" "$SIGNED_NOTE" "$(cat "$RUNNER_TEMP/beta-dist/SHA256SUMS-${GOARCH}.txt")")

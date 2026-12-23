@@ -595,6 +595,8 @@ func (nm *NotifyMgr) onEvent(kind, msg string) {
 		title = "TinyLane 订阅告警"
 	case c.Notify.OnNewDev && strings.Contains(msg, "新设备"):
 		title = "TinyLane 新设备入网"
+	case kind == "system" && c.Notify.onUpdate() && strings.Contains(msg, "发现新测试版"):
+		title = "TinyLane 发现新测试版"
 	case kind == "system" && c.Notify.onUpdate() && strings.Contains(msg, "发现新版本"):
 		title = "TinyLane 发现新版本"
 	default:
