@@ -44,7 +44,7 @@ import (
 //go:embed tinylane-update.sh
 var updHelperScript []byte
 
-// 更新签名公钥（ed25519，原始 32 字节 base64）。私钥只在沙盒 secret/update-signing.key 和 Actions Secret TINYLANE_SIGN_KEY。
+// 更新签名公钥（ed25519，原始 32 字节 base64）。私钥只在作者本地离线签名，不放仓库也不放 Actions Secret。
 const updPubKeyB64 = "vhFLnHxnQ4g3mnGRf8Yjw/mB7myftoeGWXyyasc2eKI="
 
 var updPubKey = func() ed25519.PublicKey {
@@ -203,8 +203,16 @@ func checkBinary(gzPath, wantSHA, ver, arch string) (int64, error) {
 	if n0 < 20 || string(head[:4]) != "\x7fELF" {
 		return 0, errors.New("不是可执行程序")
 	}
-	if m := elfMachine(arch); m != 0 && uint16(head[18])|uint16(head[19])<<8 != m {
-		return 0, fmt.Errorf("程序架构不对（需要 %s）", arch)
+	if m := elfMachine(arch); m != 0 {
+		var got uint16
+		if arch == "mips" { // 大端 MIPS（ELFDATA2MSB）
+			got = uint16(head[18])<<8 | uint16(head[19])
+		} else {
+			got = uint16(head[18]) | uint16(head[19])<<8
+		}
+		if got != m {
+			return 0, fmt.Errorf("程序架构不对（需要 %s）", arch)
+		}
 	}
 	needle := []byte(ver)
 	found := false

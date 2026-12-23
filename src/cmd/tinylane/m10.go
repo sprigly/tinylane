@@ -345,7 +345,12 @@ func (w *Watchdog) recordSwitch(e switchEv) {
 	for i < len(w.swh) && (w.swh[i].T < cut || len(w.swh)-i >= switchHistMax) {
 		i++
 	}
-	w.swh = append(w.swh[i:len(w.swh):len(w.swh)], e)
+	if i > 0 {
+		n := copy(w.swh, w.swh[i:])
+		clear(w.swh[n:])
+		w.swh = w.swh[:n]
+	}
+	w.swh = append(w.swh, e)
 }
 
 func (w *Watchdog) switches() []switchEv {
@@ -440,9 +445,16 @@ func (c *coreErrCounter) hit() {
 	for i < len(c.ts) && c.ts[i].Before(cut) {
 		i++
 	}
-	c.ts = append(c.ts[i:], now)
-	if len(c.ts) > 64 {
-		c.ts = c.ts[len(c.ts)-64:]
+	if i > 0 {
+		n := copy(c.ts, c.ts[i:])
+		c.ts = c.ts[:n]
+	}
+	if len(c.ts) >= 64 {
+		copy(c.ts, c.ts[len(c.ts)-63:])
+		c.ts[63] = now
+		c.ts = c.ts[:64]
+	} else {
+		c.ts = append(c.ts, now)
 	}
 	n, lim := len(c.ts), coreErrDef
 	if c.limit != nil {

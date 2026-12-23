@@ -151,9 +151,9 @@ type DevInfo struct {
 
 type PanelConf struct {
 	Listen       []string `json:"listen"`        // 空 = LAN 接口第一个 IPv4:9999
-	PasswordHash string   `json:"password_hash"` // pbkdf2-sha256$iter$salt$hash（tinylane passwd 生成）
 	SessionHours int      `json:"session_hours"` // 默认 168
 	Disabled     bool     `json:"disabled,omitempty"`
+	// 独立面板密码（password_hash）已废弃，统一使用 root 密码 / LuCI 单点登录
 }
 
 type WatchdogConf struct {

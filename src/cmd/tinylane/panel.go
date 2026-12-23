@@ -1,6 +1,6 @@
 package main
 
-// 面板：监听 LAN IP（默认 br-lan 第一个 IPv4:9999），登录（PBKDF2 哈希存在 tinylane.json），
+// 面板：监听 LAN IP（默认 br-lan 第一个 IPv4:9999），登录（LuCI 单点登录 / root 密码，见 auth.go），
 // 内嵌单文件 UI（gzip），JSON API 代理 clash_api 并经 applyEdit 修改配置。
 // 安全：会话 cookie HttpOnly + SameSite=Strict；所有写操作要求 X-TL 头（跨站表单发不出来）；登录失败限速。
 
@@ -8,12 +8,7 @@ import (
 	"bufio"
 	"bytes"
 	"compress/gzip"
-	"crypto/pbkdf2"
-	"crypto/rand"
-	"crypto/sha256"
-	"crypto/subtle"
 	_ "embed"
-	"encoding/base64"
 	"encoding/json"
 	"flag"
 	"fmt"
@@ -35,14 +30,16 @@ import (
 var webUI []byte
 
 type Panel struct {
-	d        *Daemon
-	mu       sync.Mutex
-	sessions map[string]*psess
-	fails    map[string][]time.Time
-	gfails   []time.Time         // 全局失败记录（防多 IP 轮换爆破）
-	connPrev map[string][2]int64 // 连接 id → 上次 up/down
-	connAt   time.Time
-	ipRate   map[string][2]int64 // 源 IP → 上下行 B/s
+	d         *Daemon
+	mu        sync.Mutex
+	routeOnce sync.Once
+	rt        map[string]handler
+	sessions  map[string]*psess
+	fails     map[string][]time.Time
+	gfails    []time.Time         // 全局失败记录（防多 IP 轮换爆破）
+	connPrev  map[string][2]int64 // 连接 id → 上次 up/down
+	connAt    time.Time
+	ipRate    map[string][2]int64 // 源 IP → 上下行 B/s
 }
 
 func newPanel(d *Daemon) *Panel {
@@ -129,44 +126,7 @@ func (p *Panel) index(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// ---------------- 密码 ----------------
-
-const pbkdfIter = 60000 // MT7981 上约 0.1–0.2 s
-
-func hashPassword(pw string) string {
-	salt := make([]byte, 16)
-	rand.Read(salt)
-	k, _ := pbkdf2.Key(sha256.New, pw, salt, pbkdfIter, 32)
-	return fmt.Sprintf("pbkdf2-sha256$%d$%s$%s", pbkdfIter, base64.RawStdEncoding.EncodeToString(salt), base64.RawStdEncoding.EncodeToString(k))
-}
-
-func checkPassword(hash, pw string) bool {
-	parts := strings.Split(hash, "$")
-	if len(parts) != 4 || parts[0] != "pbkdf2-sha256" {
-		return false
-	}
-	iter, err := strconv.Atoi(parts[1])
-	if err != nil || iter < 1000 || iter > 10000000 {
-		return false
-	}
-	salt, err1 := base64.RawStdEncoding.DecodeString(parts[2])
-	want, err2 := base64.RawStdEncoding.DecodeString(parts[3])
-	if err1 != nil || err2 != nil {
-		return false
-	}
-	k, err := pbkdf2.Key(sha256.New, pw, salt, iter, len(want))
-	return err == nil && subtle.ConstantTimeCompare(k, want) == 1
-}
-
-func randomPassword() string {
-	const al = "abcdefghjkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789"
-	b := make([]byte, 14)
-	rand.Read(b)
-	for i := range b {
-		b[i] = al[int(b[i])%len(al)]
-	}
-	return string(b)
-}
+// ---------------- CLI 辅助命令 ----------------
 
 // cmdPasswd：面板不再有独立密码（用 root 密码 / LuCI 会话）。--clear 删掉旧配置里的 panel.password_hash。
 func cmdPasswd(args []string) error {
@@ -306,14 +266,17 @@ func (p *Panel) api(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	rt := p.routes()
-	for k, v := range p.routesM6() {
-		rt[k] = v
-	}
-	for k, v := range p.routesM11() {
-		rt[k] = v
-	}
-	h, ok := rt[r.Method+" "+path]
+	p.routeOnce.Do(func() {
+		rt := p.routes()
+		for k, v := range p.routesM6() {
+			rt[k] = v
+		}
+		for k, v := range p.routesM11() {
+			rt[k] = v
+		}
+		p.rt = rt
+	})
+	h, ok := p.rt[r.Method+" "+path]
 	if !ok {
 		jerr(w, 404, "没有这个接口")
 		return

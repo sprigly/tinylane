@@ -429,7 +429,7 @@ func summarize(old, nw *Config) []string {
 	}
 	ob, _ := genSB(old)
 	nb, _ := genSB(nw)
-	if !bytes.Equal(marshal(ob), marshal(nb)) {
+	if !bytes.Equal(ob, nb) {
 		out = append(out, "内核配置会热重载（现有连接会重建一次）")
 	}
 	if len(out) == 0 {
