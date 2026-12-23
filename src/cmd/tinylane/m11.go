@@ -71,12 +71,13 @@ const (
 	updMemKeep    = 24 * time.Hour
 	updGzRatio    = 0.42 // 估算旧版压缩后大小（实测 0.38）
 	updNotesMax   = 6000 // 更新说明最多字符
-	updCheckEvery = 24 * time.Hour
+	updCheckEvery = time.Hour
 )
 
 type UpdateConf struct {
-	Auto bool `json:"auto"`           // 自动更新：只在 4:00 更新正式版；上一版只能放内存时不自动更新
-	Beta bool `json:"beta,omitempty"` // 接收测试版推送（Pre-release）；默认关闭，关闭时仅检查正式版
+	Auto       bool `json:"auto"`                  // 自动更新：凌晨 4:00 自动安装已签名版本；上一版只能放内存时不自动更新
+	Beta       bool `json:"beta,omitempty"`        // 接收测试版推送（Pre-release）；默认关闭，关闭时仅检查正式版
+	CheckHours int  `json:"check_hours,omitempty"` // 自动检查间隔（小时：1/6/12/24，默认 1 小时）
 }
 
 // ---------------- 版本比较 ----------------
@@ -514,6 +515,8 @@ type updState struct {
 	SchedAt   int64    `json:"scheduled_at,omitempty"`
 	AutoDay   string   `json:"auto_day,omitempty"` // 当天已经尝试过自动更新（CST 日期）
 	Acked     int64    `json:"acked,omitempty"`    // 已看过的结果时间
+	ETag      string   `json:"etag,omitempty"`     // GitHub Releases ETag（304 不消耗限流额度）
+	ETagBeta  bool     `json:"etag_beta,omitempty"`
 }
 
 type updJob struct {
@@ -673,9 +676,27 @@ func (u *Updater) betaOn() bool {
 	return u.d != nil && u.d.conf() != nil && u.d.conf().Update.Beta
 }
 
+func (u *Updater) checkHours() int {
+	if u.d != nil && u.d.conf() != nil {
+		switch h := u.d.conf().Update.CheckHours; h {
+		case 1, 6, 12, 24:
+			return h
+		}
+	}
+	return 1
+}
+
+func (u *Updater) checkEvery() time.Duration {
+	return time.Duration(u.checkHours()) * time.Hour
+}
+
 // ---------------- HTTP（先经代理，失败退直连）----------------
 
 func (u *Updater) get(ctx context.Context, rawURL string, timeout time.Duration, fn func(*http.Response) error) error {
+	return u.getCond(ctx, rawURL, timeout, "", fn)
+}
+
+func (u *Updater) getCond(ctx context.Context, rawURL string, timeout time.Duration, ifNoneMatch string, fn func(*http.Response) error) error {
 	var routes []string
 	if px := u.proxy(); px != "" {
 		routes = append(routes, px)
@@ -694,9 +715,14 @@ func (u *Updater) get(ctx context.Context, rawURL string, timeout time.Duration,
 		if strings.Contains(rawURL, "/repos/") {
 			req.Header.Set("Accept", "application/vnd.github+json")
 		}
+		if ifNoneMatch != "" {
+			req.Header.Set("If-None-Match", ifNoneMatch)
+		}
 		resp, err := (&http.Client{Transport: tr}).Do(req)
 		if err == nil {
-			if resp.StatusCode/100 != 2 {
+			if resp.StatusCode == http.StatusNotModified {
+				err = errNotModified
+			} else if resp.StatusCode/100 != 2 {
 				err = fmt.Errorf("HTTP %d", resp.StatusCode)
 				if resp.StatusCode == 404 {
 					err = errNotFound
@@ -708,7 +734,7 @@ func (u *Updater) get(ctx context.Context, rawURL string, timeout time.Duration,
 		}
 		cancel()
 		tr.CloseIdleConnections()
-		if err == nil || errors.Is(err, errNotFound) || errors.Is(err, errBadFile) || ctx.Err() != nil {
+		if err == nil || errors.Is(err, errNotFound) || errors.Is(err, errBadFile) || errors.Is(err, errNotModified) || ctx.Err() != nil {
 			return err
 		}
 		last = err
@@ -718,11 +744,20 @@ func (u *Updater) get(ctx context.Context, rawURL string, timeout time.Duration,
 
 var errNotFound = errors.New("没有找到")
 var errBadFile = errors.New("文件校验没通过")
+var errNotModified = errors.New("未变化")
 
 func (u *Updater) getJSON(ctx context.Context, path string, v any) error {
-	return u.get(ctx, u.api+path, 20*time.Second, func(r *http.Response) error {
+	_, err := u.getJSONCond(ctx, path, "", v)
+	return err
+}
+
+func (u *Updater) getJSONCond(ctx context.Context, path, ifNoneMatch string, v any) (string, error) {
+	var etag string
+	err := u.getCond(ctx, u.api+path, 20*time.Second, ifNoneMatch, func(r *http.Response) error {
+		etag = strings.TrimSpace(r.Header.Get("ETag"))
 		return json.NewDecoder(io.LimitReader(r.Body, 2<<20)).Decode(v)
 	})
+	return etag, err
 }
 
 func (u *Updater) getSmall(ctx context.Context, rawURL string) ([]byte, error) {
@@ -735,21 +770,25 @@ func (u *Updater) getSmall(ctx context.Context, rawURL string) ([]byte, error) {
 	return b, err
 }
 
-// fetchLatest：默认只查正式版 vX.Y.Z；开启「接收测试版」时同时包含 Pre-release（vX.Y.Z-rcN / -betaN / -mN）并挑最高版本。
-func (u *Updater) fetchLatest(ctx context.Context) (*relInfo, error) {
+// fetchLatestCond：默认只查正式版 vX.Y.Z；开启「接收测试版」时同时包含 Pre-release（vX.Y.Z-rcN / -betaN / -mN）并挑最高版本。
+func (u *Updater) fetchLatestCond(ctx context.Context, ifNoneMatch string) (*relInfo, string, error) {
 	if u.betaOn() {
-		return u.pickRelease(ctx, true, func(string) bool { return true })
+		return u.pickReleaseCond(ctx, true, ifNoneMatch, func(string) bool { return true })
 	}
 	var g ghRelease
-	err := u.getJSON(ctx, "/repos/"+u.repo+"/releases/latest", &g)
+	etag, err := u.getJSONCond(ctx, "/repos/"+u.repo+"/releases/latest", ifNoneMatch, &g)
+	if errors.Is(err, errNotModified) {
+		return nil, ifNoneMatch, errNotModified
+	}
 	if err == nil && isFormalTag(g.Tag) && !g.Draft && !g.Prerelease {
 		r := relFromGH(g, u.arch)
-		return &r, nil
+		return &r, etag, nil
 	}
 	if err != nil && !errors.Is(err, errNotFound) {
-		return nil, err
+		return nil, "", err
 	}
-	return u.pickFormal(ctx, func(string) bool { return true })
+	r, e := u.pickFormal(ctx, func(string) bool { return true })
+	return r, "", e
 }
 
 func (u *Updater) pickFormal(ctx context.Context, ok func(ver string) bool) (*relInfo, error) {
@@ -757,9 +796,15 @@ func (u *Updater) pickFormal(ctx context.Context, ok func(ver string) bool) (*re
 }
 
 func (u *Updater) pickRelease(ctx context.Context, allowBeta bool, ok func(ver string) bool) (*relInfo, error) {
+	r, _, err := u.pickReleaseCond(ctx, allowBeta, "", ok)
+	return r, err
+}
+
+func (u *Updater) pickReleaseCond(ctx context.Context, allowBeta bool, ifNoneMatch string, ok func(ver string) bool) (*relInfo, string, error) {
 	var list []ghRelease
-	if err := u.getJSON(ctx, "/repos/"+u.repo+"/releases?per_page=30", &list); err != nil {
-		return nil, err
+	etag, err := u.getJSONCond(ctx, "/repos/"+u.repo+"/releases?per_page=30", ifNoneMatch, &list)
+	if err != nil {
+		return nil, ifNoneMatch, err
 	}
 	var best *ghRelease
 	for i := range list {
@@ -784,10 +829,10 @@ func (u *Updater) pickRelease(ctx context.Context, allowBeta bool, ok func(ver s
 		}
 	}
 	if best == nil {
-		return nil, errNotFound
+		return nil, "", errNotFound
 	}
 	r := relFromGH(*best, u.arch)
-	return &r, nil
+	return &r, etag, nil
 }
 
 func (u *Updater) fetchTag(ctx context.Context, ver string) (*relInfo, error) {
@@ -799,17 +844,29 @@ func (u *Updater) fetchTag(ctx context.Context, ver string) (*relInfo, error) {
 	return &r, nil
 }
 
-// Check：立刻查一次（面板按钮 / 每天一次）。
+// Check：立刻查一次（面板按钮 / 按设定频率自动检查，支持 ETag 304 免限流）。
 func (u *Updater) Check(ctx context.Context) error {
 	u.checkMu.Lock()
 	defer u.checkMu.Unlock()
-	r, err := u.fetchLatest(ctx)
+	beta := u.betaOn()
+	u.mu.Lock()
+	inm := ""
+	if u.st.ETag != "" && u.st.Latest != nil && u.st.ETagBeta == beta {
+		inm = u.st.ETag
+	}
+	u.mu.Unlock()
+	r, etag, err := u.fetchLatestCond(ctx, inm)
 	u.mu.Lock()
 	defer u.mu.Unlock()
 	u.st.LastCheck = u.now().Unix()
+	if errors.Is(err, errNotModified) {
+		u.st.CheckErr = ""
+		u.saveState()
+		return nil
+	}
 	if err != nil {
 		if errors.Is(err, errNotFound) {
-			u.st.CheckErr, u.st.Latest = "", nil
+			u.st.CheckErr, u.st.Latest, u.st.ETag = "", nil, ""
 			u.saveState()
 			return nil
 		}
@@ -818,6 +875,7 @@ func (u *Updater) Check(ctx context.Context) error {
 		return errors.New(u.st.CheckErr)
 	}
 	u.st.CheckErr = ""
+	u.st.ETag, u.st.ETagBeta = etag, beta
 	old := u.st.Latest
 	u.st.Latest = r
 	if cmpVer(r.Ver, u.ver) > 0 && (old == nil || old.Ver != r.Ver) {
@@ -975,7 +1033,7 @@ func (u *Updater) Status() map[string]any {
 	items := append([]trialItem(nil), u.items...)
 	u.mu.Unlock()
 	out := map[string]any{"cur": u.ver, "last_check": st.LastCheck, "check_err": st.CheckErr, "skip": st.Skip, "seen": st.Seen,
-		"scheduled": st.Sched, "auto": u.autoOn(), "beta": u.betaOn(), "job": job}
+		"scheduled": st.Sched, "auto": u.autoOn(), "beta": u.betaOn(), "check_hours": u.checkHours(), "job": job}
 	if r := st.Latest; r != nil && (u.betaOn() || !r.Prerelease) {
 		out["latest"] = r
 		newer := cmpVer(r.Ver, u.ver) > 0
@@ -1672,7 +1730,7 @@ func (u *Updater) tick(ctx context.Context) {
 	u.mu.Lock()
 	last := u.st.LastCheck
 	u.mu.Unlock()
-	if now.Sub(time.Unix(last, 0)) >= updCheckEvery {
+	if now.Sub(time.Unix(last, 0)) >= u.checkEvery() {
 		u.Check(ctx)
 	}
 	// 4:00（上海时间）更新：「今晚 4:00 更新」点过的版本，或开了自动更新
@@ -1891,7 +1949,7 @@ func (p *Panel) routesM11() map[string]handler {
 			on := getb(in, "on")
 			desc := "自动更新已关闭"
 			if on {
-				desc = "自动更新已打开（只在 4:00 更新正式版）"
+				desc = "自动更新已打开（凌晨 4:00 自动安装）"
 			}
 			return nil, d.applyEdit(applyOpts{metaOnly: true, desc: desc}, func(m map[string]any) error {
 				um, _ := m["update"].(map[string]any)
@@ -1902,6 +1960,29 @@ func (p *Panel) routesM11() map[string]handler {
 				m["update"] = um
 				return nil
 			})
+		},
+		"POST /update/interval": func(r *http.Request, in map[string]json.RawMessage) (any, error) {
+			h := geti(in, "hours")
+			if h != 1 && h != 6 && h != 12 && h != 24 {
+				return nil, errors.New("检查频率仅支持 1 / 6 / 12 / 24 小时")
+			}
+			lbl := map[int]string{1: "每小时", 6: "每 6 小时", 12: "每 12 小时", 24: "每天"}[h]
+			err := d.applyEdit(applyOpts{metaOnly: true, desc: "更新检查频率已改为" + lbl}, func(m map[string]any) error {
+				um, _ := m["update"].(map[string]any)
+				if um == nil {
+					um = map[string]any{}
+				}
+				um["check_hours"] = h
+				m["update"] = um
+				return nil
+			})
+			if err != nil {
+				return nil, err
+			}
+			if x, e := u(); e == nil {
+				return x.Status(), nil
+			}
+			return nil, nil
 		},
 		"POST /update/beta": func(r *http.Request, in map[string]json.RawMessage) (any, error) {
 			on := getb(in, "on")

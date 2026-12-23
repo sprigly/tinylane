@@ -696,3 +696,47 @@ func TestM11Revert(t *testing.T) {
 		t.Fatal(info, err)
 	}
 }
+
+func TestM11CheckIntervalAndETag(t *testing.T) {
+	var hits, notMod int
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits++
+		if r.Header.Get("If-None-Match") == `"rel-etag-1"` {
+			notMod++
+			w.WriteHeader(http.StatusNotModified)
+			return
+		}
+		w.Header().Set("ETag", `"rel-etag-1"`)
+		json.NewEncoder(w).Encode(ghRelease{
+			Tag: "v0.6.0",
+			Assets: []ghAsset{
+				{Name: "tinylane-0.6.0-linux-" + runtime.GOARCH + ".gz", Size: 1024, URL: "http://example.invalid/gz"},
+				{Name: "SHA256SUMS-" + runtime.GOARCH + ".txt", Size: 64, URL: "http://example.invalid/sums"},
+				{Name: "SHA256SUMS-" + runtime.GOARCH + ".txt.sig", Size: 88, URL: "http://example.invalid/sig"},
+			},
+		})
+	}))
+	defer srv.Close()
+
+	e := newFakeEnv(t, "0.5.0")
+	u := e.updater("0.5.0", okFns())
+	u.api = srv.URL
+	if u.checkHours() != 1 || u.checkEvery() != time.Hour {
+		t.Fatalf("默认检查间隔应为 1 小时，实际 %d", u.checkHours())
+	}
+	if err := u.Check(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if u.st.Latest == nil || u.st.Latest.Ver != "0.6.0" || u.st.ETag != `"rel-etag-1"` {
+		t.Fatalf("首次检查应缓存 ETag：%#v", u.st)
+	}
+	if err := u.Check(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if notMod != 1 || hits != 2 || u.st.Latest == nil || u.st.Latest.Ver != "0.6.0" {
+		t.Fatalf("第二次检查应命中 304 并保留 Latest：hits=%d notMod=%d st=%#v", hits, notMod, u.st)
+	}
+	if st := u.Status(); st["check_hours"] != 1 {
+		t.Fatalf("Status 应返回 check_hours=1：%v", st["check_hours"])
+	}
+}

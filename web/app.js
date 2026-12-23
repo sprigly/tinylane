@@ -5,14 +5,14 @@ nd:'<circle cx="12" cy="5" r="2.5"/><circle cx="5" cy="19" r="2.5"/><circle cx="
 sb:'<path d="M4 4h16v4H4zM4 10h16v4H4zM4 16h10v4H4z"/>',
 dv:'<rect x="6" y="2" width="12" height="20" rx="3"/><path d="M11 18h2"/>',
 lg:'<path d="M4 6h16M4 12h16M4 18h10"/>',
-st:'<circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M4.2 4.2l2.1 2.1M17.7 17.7l2.1 2.1M2 12h3M19 12h3M4.2 19.8l2.1-2.1M17.7 6.3l2.1-2.1"/>'};
+st:'<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.09a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.09a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>'};
 const TABS=[['ov','概览'],['nd','节点'],['sb','订阅'],['dv','设备'],['lg','日志'],['st','设置']];
-const STABS=[['rule','分流规则'],['net','网络优化'],['wd','故障切换'],['gn','访客与通知'],['sys','系统与更新']];
+const STABS=[['rule','分流规则'],['net','网络优化'],['wd','故障切换'],['gn','访客与通知'],['sys','系统与更新'],['about','关于']];
 const svg=k=>`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">${IC[k]}</svg>`;
 const MODES={rule:'规则分流',global:'全局代理',direct:'全局直连'};
 const MT={domain:'完整域名',domain_suffix:'域名后缀',domain_keyword:'关键词',domain_regex:'正则',ip_cidr:'IP 段',port:'端口',source_ip:'来源 IP'};
 const LS=localStorage;
-const S={rx:{},tab:LS.tl_tab||'ov',theme:LS.tl_theme||'auto',accent:LS.tl_accent||'blue',ndSort:LS.tl_ndsort||'pri',gCol:(()=>{try{return JSON.parse(LS.tl_gcol||'{}')}catch(e){return{}}})(),gExp:{},allNd:false,ndLim:{},st:null,lv:{traffic:[]},cx:null,lgv:'dev',appView:false,paused:false,q:'',sub:['rule','net','wd','gn','sys'].includes(LS.tl_sub)?LS.tl_sub:'rule',ord:{},rules:null,busy:{}};
+const S={rx:{},tab:LS.tl_tab||'ov',theme:LS.tl_theme||'auto',accent:LS.tl_accent||'blue',ndSort:LS.tl_ndsort||'pri',gCol:(()=>{try{return JSON.parse(LS.tl_gcol||'{}')}catch(e){return{}}})(),gExp:{},allNd:false,ndLim:{},st:null,lv:{traffic:[]},cx:null,lgv:'dev',appView:false,paused:false,q:'',sub:['rule','net','wd','gn','sys','about'].includes(LS.tl_sub)?LS.tl_sub:'rule',ord:{},rules:null,busy:{}};
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const fmtR=b=>b>=1048576?(b/1048576).toFixed(1)+' MB/s':b>=1024?Math.round(b/1024)+' KB/s':Math.round(b||0)+' B/s';
 const fmtB=b=>b>=1073741824?(b/1073741824).toFixed(2)+' GB':b>=1048576?(b/1048576).toFixed(1)+' MB':Math.round((b||0)/1024)+' KB';
@@ -83,7 +83,7 @@ function goTab(k){S.tab=LS.tl_tab=k;S.ic=null;nav();render();scrollTo(0,0);upDot
 function nav(){
  const h=TABS.map(([k,n])=>`<button data-t="${k}" class="${S.tab==k?'on':''}"><span class="tb-ic">${svg(k)}</span><span>${n}</span></button>`).join('');
  $('#tb').innerHTML=h;
- $('#side').innerHTML='<div class="logo"><i></i><span>TinyLane</span><span class="lver" id="sver"></span></div>'+TABS.map(([k,n])=>`<button data-t="${k}" class="${S.tab==k?'on':''}">${svg(k)}${n}</button>`).join('')+`<div class="side-ft" id="sft"><b><span class="dot d-idle"></span>连接中…</b></div>`;
+ $('#side').innerHTML='<div class="logo"><i></i><span class="logo-t"><b>TinyLane</b><span class="lver" id="sver"></span></span></div>'+TABS.map(([k,n])=>`<button data-t="${k}" class="${S.tab==k?'on':''}">${svg(k)}${n}</button>`).join('')+`<div class="side-ft" id="sft"><b><span class="dot d-idle"></span>连接中…</b></div>`;
  document.querySelectorAll('[data-t]').forEach(b=>b.onclick=()=>goTab(b.dataset.t));
 }
 function head(){const st=S.st;if(!st)return;const p=$('#mpill');
@@ -272,7 +272,7 @@ function openDrawer(ip){const d=S.cx.devices.find(x=>x.ip==ip);S.drawer=ip;S.dq=
  m.onclick=e=>{if(e.target===m){S.drawer=null;m.remove()}};upDrawer()}
 function upDrawer(){const e=$('#dlist');if(e){patch(e,drawerList());bind2()}const sp=$('#dspd'),d=S.cx?.devices.find(x=>x.ip==S.drawer);if(sp&&d)sp.innerHTML=`↓ ${fmtR(d.down_rate)}<br>↑ ${fmtR(d.up_rate)}`}
 V.st=()=>{const rc=(S.rules||S.st.rules||[]).length,sub=STABS.some(([k])=>k==S.sub)?S.sub:'rule';
- const body=sub=='net'?netView():sub=='wd'?wdView():sub=='gn'?gnView():sub=='sys'?sysView():ruleView();
+ const body=sub=='net'?netView():sub=='wd'?wdView():sub=='gn'?gnView():sub=='sys'?sysView():sub=='about'?aboutView():ruleView();
  return `<h2>设置</h2><div class="tabs-bar">${STABS.map(([k,n])=>`<button data-sub="${k}" class="${sub==k?'on':''}">${n}${k=='rule'?`<span class="tcnt">${rc}</span>`:''}</button>`).join('')}</div>${rawBanner()}${body}`};
 function rv(x){const ks=Object.keys(MT).filter(k=>x[k]?.length);return {tags:ks.map(k=>`<span class="tag">${MT[k]}</span>`).join(' '),vals:ks.flatMap(k=>x[k].map(v=>[k,String(v)]))}}
 function ruleView(){const rules=S.rules||S.st.rules,dirty=!!S.rules;S.rx=S.rx||{};return `<div class="card"><h3>自定义规则 <span class="mut" style="font-size:12px;font-weight:400">从上到下优先</span><span class="sp"></span><button class="btn soft" data-a="diag">路由诊断</button><button class="btn pri" data-a="addrule">＋ 添加</button></h3>
@@ -323,6 +323,24 @@ function notifyCard(){const n=S.st.notify||{};return `<div class="card"><h3>告�
 function gnView(){return `<div class="cols"><div>${guestCard()}</div><div>${notifyCard()}</div></div>`}
 function sysView(){const st=S.st;return `<div class="cols"><div>${updCard()}</div><div><div class="card"><h3>外观与配置备份</h3><div class="set">面板登录<span class="mut sm2" style="text-align:right">与 LuCI 共用 root 密码<br><a href="//${location.hostname}/cgi-bin/luci/admin/system/admin" target="_top" style="color:var(--acc)">在 LuCI 修改密码</a></span></div><div class="set">外观<div class="seg"><button data-th="auto" class="${S.theme=='auto'?'on':''}">自动</button><button data-th="light" class="${S.theme=='light'?'on':''}">暖纸</button><button data-th="dark" class="${S.theme=='dark'?'on':''}">深墨</button></div></div><div class="set">强调色<div class="seg"><button data-ac="blue" class="${S.accent!='teal'?'on':''}">靛蓝</button><button data-ac="teal" class="${S.accent=='teal'?'on':''}">青碧</button></div></div><div class="set">配置备份<div class="trail"><a class="btn" href="/api/export" download>导出</a><button class="btn" data-a="import">导入…</button></div></div><div class="set">高级模式<button class="btn" data-a="raw">原始配置</button></div><div class="set">账号会话<button class="btn dan" data-a="logout">退出登录</button></div></div>
 <div class="card"><h3>系统状态</h3><div class="kv"><div><span>版本</span>${esc(st.version)}</div><div><span>内核内存</span>${fmtB(st.rss.core)}</div><div><span>守护进程</span>${fmtB(st.rss.daemon)}</div><div><span>内核状态</span>${st.core_up?'运行中':'未响应'}</div><div><span>内核重启</span>${st.core_restarts} 次</div><div><span>自保状态</span>${st.fallback?'直连中':'正常'}</div></div></div></div></div>`}
+const GH_PROJECTS=[
+ {name:'TinyLane',repo:'sprigly/tinylane',lang:'Go',pin:true,desc:'专为 128–256 MB 内存 OpenWrt 路由器打造的极简单文件透明代理与网关面板，内置裁剪版 sing-box 与 nftables 国内直连。'},
+ {name:'Looma · 拾光',repo:'sprigly/Looma',lang:'Swift',desc:'100% 原生 macOS 本地优先工作台，集灵感记录、项目推进、Markdown 文档与 Liquid Glass AI 助手于一体，零外部依赖。'},
+ {name:'local-model-capability-postcard',repo:'sprigly/local-model-capability-postcard',lang:'JavaScript',desc:'对本地大语言模型运行可复现能力测试，并一键导出离线能力明信片卡片。'},
+ {name:'issue-draft-lifeboat',repo:'sprigly/issue-draft-lifeboat',lang:'JavaScript',desc:'本地优先浏览器扩展，自动保存与恢复 GitHub 新建 Issue 草稿，防止误关丢失。'}
+];
+function aboutView(){const st=S.st,v=st.version?'v'+String(st.version).replace(/^v/,''):'';const isBeta=/-/.test(v);
+ return `<div class="cols"><div><div class="card">
+ <div class="ab-hero"><div class="logo"><i></i></div><div class="ab-hero-t"><div class="ab-nm">TinyLane <span class="tag">${esc(v)}</span>${isBeta?'<span class="tag t-warn">测试版</span>':''}</div><p>单文件、极低内存占用的 OpenWrt 透明代理与家庭网络管理面板。</p></div></div>
+ <div class="set"><span>转发内核</span><span class="rov mono">sing-box 1.14.4</span></div>
+ <div class="set"><span>开源协议</span><span class="rov">GPL-3.0</span></div>
+ <div class="set"><span>项目源码</span><a class="ab-link mono" href="https://github.com/sprigly/tinylane" target="_blank" rel="noopener noreferrer">sprigly/tinylane ↗</a></div>
+ <div class="set"><span>更新日志</span><a class="ab-link" href="https://github.com/sprigly/tinylane/releases" target="_blank" rel="noopener noreferrer">查看 Releases ↗</a></div>
+ <div class="set"><span>问题反馈</span><a class="ab-link" href="https://github.com/sprigly/tinylane/issues" target="_blank" rel="noopener noreferrer">提交 Issue ↗</a></div>
+</div></div><div><div class="card"><h3>作者与开源项目</h3>
+ <div class="ab-author"><div class="ab-av">L</div><div class="ab-au-b"><div class="ab-hd"><b>Liam</b><span class="mut mono sm2">@sprigly</span></div><div class="ab-bio">Tinkering with small tools that make dev life easier.</div></div><a class="btn soft" href="https://github.com/sprigly" target="_blank" rel="noopener noreferrer">GitHub ↗</a></div>
+ <div class="ab-repos">${GH_PROJECTS.map(p=>`<a class="ab-repo" href="https://github.com/${p.repo}" target="_blank" rel="noopener noreferrer"><div class="ab-repo-hd"><b>${esc(p.name)}</b>${p.pin?'<span class="tag t-warn">置顶</span>':''}<span class="tag">${esc(p.lang)}</span><span class="ab-ext">↗</span></div><p>${esc(p.desc)}</p></a>`).join('')}</div>
+</div></div></div>`}
 function syncTitle(){const nt=$('#ntitle');if(!nt)return;const h=document.querySelector('#view h2');const t=h?(h.firstChild?.textContent||'').trim():'';if(nt.textContent!==t)nt.textContent=t}
 function render(){if(!S.st||S.dragging)return;const v=$('#view');const chg=v.dataset.tab!==S.tab||!v.firstChild;
  if(chg){v.innerHTML=V[S.tab]();v.dataset.tab=S.tab;v.classList.remove('tab-in');void v.offsetWidth;v.classList.add('tab-in')}else patch(v,V[S.tab]());
@@ -698,10 +716,13 @@ function updCard(){const u=S.up;if(!u&&!S.upLoading){S.upLoading=1;setTimeout(()
  const line=busy?'正在更新…':u.newer?`有新${r.prerelease?'测试版':'版本'} v${esc(r.ver)}${u.skip==r.ver?' · 已跳过':''}`:r?(test&&r.ver!=u.cur&&!u.beta?`当前为测试版，高于最新正式版 v${esc(r.ver)}`:'已是最新版本'):u.last_check?(u.beta?'暂无可用版本':'暂无正式版'):'尚未检查';
  const ro=v=>`<span class="rov">${v}</span>`;
  const needStableBtn=test&&(!pc||/-/.test(pc.ver));
+ const ch=[1,6,12,24].includes(u.check_hours)?u.check_hours:1;
+ const chTxt=ch==1?'每小时':ch==24?'每天':'每 '+ch+' 小时';
  return `<div class="card" id="upc"><h3>软件更新</h3><div class="set">当前版本${ro(esc(u.cur))}</div>
 <div class="set"><div>${u.beta?'最新可用版本':'最新正式版'}${r&&r.prerelease?' <span class="tag t-warn">测试版</span>':''}<div class="mut sm2">${line}</div></div>${busy?'<button class="btn pri" data-up="prog">查看进度</button>':u.newer?`<button class="btn pri" data-up="open">查看 v${esc(r.ver)}</button>`:ro(r?'v'+esc(r.ver):'—')}</div>
 ${u.scheduled&&u.newer?`<div class="banner up-sp"><span>已安排今晚 4:00 更新到 v${esc(u.scheduled)}</span><button class="btn" data-up="unsched">取消</button></div>`:''}
-<div class="set"><div>上次检查<div class="mut sm2">${u.last_check?ago(u.last_check)+' · ':''}每天自动检查一次</div></div><button class="btn" data-up="check">检查更新</button></div>
+<div class="set"><div>上次检查<div class="mut sm2">${u.last_check?ago(u.last_check)+' · ':''}${chTxt}自动检查一次</div></div><button class="btn" data-up="check">检查更新</button></div>
+<div class="set-col"><div class="sc-hd">检查频率<div class="mut sm2">支持 ETag 条件缓存，无新版本时不消耗 GitHub API 限额</div></div><div class="seg">${[[1,'每小时'],[6,'6 小时'],[12,'12 小时'],[24,'每天']].map(([h,l])=>`<button data-up="freq" data-h="${h}" class="${ch==h?'on':''}">${l}</button>`).join('')}</div></div>
 ${u.check_err?`<p class="mut sm2 up-err">${esc(u.check_err)}</p>`:''}
 <div class="set"><div>自动更新<div class="mut sm2">凌晨 4:00 自动安装已签名的新版本</div></div><div class="sw ${u.auto?'on':''}" data-up="auto"></div></div>
 <div class="set"><div>接收测试版推送<div class="mut sm2">开启后包含 Pre-release 预发布测试版本</div></div><div class="sw ${u.beta?'on':''}" data-up="beta"></div></div>
@@ -713,6 +734,7 @@ async function handleUpClick(e){const k=e.dataset.up;
  if(k=='open')return openUp('offer');
  if(k=='prog')return openUp();
  if(k=='unsched'){const r=await act('/update/start',{ver:S.up.scheduled,when:'cancel'},'已取消 4:00 更新',e);if(r){S.up=r;render()}return}
+ if(k=='freq'){const h=+e.dataset.h;if(!h||S.up?.check_hours==h)return;S.up.check_hours=h;render();const lbl={1:'每小时',6:'每 6 小时',12:'每 12 小时',24:'每天'}[h];const r=await act('/update/interval',{hours:h},'检查频率已改为'+lbl);if(r){S.up=r;render()}else loadUp().then(render);return}
  if(k=='auto'){const nv=!S.up.auto;S.up.auto=nv;e.classList.toggle('on',nv);await act('/update/auto',{on:nv},nv?'已开启凌晨 4:00 自动更新':'已关闭自动更新');await loadUp();render();return}
  if(k=='beta'){const nv=!S.up.beta;S.up.beta=nv;e.classList.toggle('on',nv);const r=await act('/update/beta',{on:nv},nv?'已开启测试版推送':'已关闭测试版推送');if(r)S.up=r;else await loadUp();render();return}
  if(k=='revert'||k=='revert_stable'){const stable=k=='revert_stable';const i=await act('/update/revert',stable?{stable:true}:{},null,e);if(!i)return;
