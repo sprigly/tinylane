@@ -107,11 +107,22 @@ jobs:
             openssl pkeyutl -verify -pubin -inkey "$RUNNER_TEMP/bpub.pem" -rawin -in "$RUNNER_TEMP/beta-dist/SHA256SUMS-${GOARCH}.txt" -sigfile "$RUNNER_TEMP/bsig.bin"
             SIGNED_NOTE="（已通过测试版专用 Ed25519 签名校验：在面板开启「接收测试版推送」即可一键更新）"
           fi
-          NOTES=$(printf '## TinyLane %s（测试版）\n\n由 `beta` 分支 CI 自动构建（commit `%s`）%s\n\n```text\n%s\n```\n' \
-            "$TAG" "${GITHUB_SHA:0:7}" "$SIGNED_NOTE" "$(cat "$RUNNER_TEMP/beta-dist/SHA256SUMS-${GOARCH}.txt")")
+          python3 - "$VER" > "$RUNNER_TEMP/notes.md" <<'PY'
+          import sys, re
+          ver = sys.argv[1]
+          txt = open("CHANGELOG.md", encoding="utf-8").read()
+          m = re.search(rf'^##\s+v?{re.escape(ver)}\b[^\n]*\n(.*?)(?=\n##\s|\Z)', txt, re.M | re.S)
+          body = m.group(1).strip() if m else ""
+          if not body:
+              body = f"### 更新内容\n\n- 测试版自动构建（v{ver}）"
+          print(body)
+          PY
+          if [ ! -f "$RUNNER_TEMP/beta-dist/SHA256SUMS-${GOARCH}.txt.sig" ]; then
+            printf '\n> 提示：本包未附带签名文件，仅支持手动下载测试。\n' >> "$RUNNER_TEMP/notes.md"
+          fi
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" "$RUNNER_TEMP"/beta-dist/* --clobber
-            gh release edit "$TAG" --prerelease --title "TinyLane ${VER} (Beta)" --notes "$NOTES"
+            gh release edit "$TAG" --prerelease --title "TinyLane ${VER} (Beta)" --notes-file "$RUNNER_TEMP/notes.md"
           else
-            gh release create "$TAG" "$RUNNER_TEMP"/beta-dist/* --target beta --prerelease --title "TinyLane ${VER} (Beta)" --notes "$NOTES"
+            gh release create "$TAG" "$RUNNER_TEMP"/beta-dist/* --target beta --prerelease --title "TinyLane ${VER} (Beta)" --notes-file "$RUNNER_TEMP/notes.md"
           fi

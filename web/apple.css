@@ -453,7 +453,8 @@ svg.chart{width:100%;height:112px;display:block;overflow:visible}
 .up-meta{font-size:13px;margin:-6px 0 10px}
 .up-notes{max-height:min(38vh,300px);overflow-y:auto;-webkit-overflow-scrolling:touch;overscroll-behavior:contain;background:var(--surf);border:1px solid var(--bd);border-radius:12px;padding:10px 12px;font-size:13.5px;line-height:1.55;overflow-wrap:anywhere}
 .up-notes .un-h{font-weight:600;margin-top:6px}.up-notes .un-h:first-child{margin-top:0}
-.up-notes .un-li{padding-left:14px;position:relative}.up-notes .un-li::before{content:'•';position:absolute;left:2px;color:var(--mut)}
+.up-notes .un-li{padding-left:14px;position:relative;margin-top:3px}.up-notes .un-li::before{content:'•';position:absolute;left:2px;color:var(--mut)}
+.up-notes .un-li2{padding-left:26px;font-size:12.5px;color:var(--mut)}.up-notes .un-li2::before{content:'◦';left:14px}
 .up-notes .un-sp{height:6px}.up-notes code{font-size:12px;background:var(--fill);border-radius:4px;padding:0 4px}
 .up-sp{margin-top:10px;font-size:13px}
 .up-btns{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:14px}

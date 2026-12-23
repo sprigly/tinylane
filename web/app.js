@@ -710,8 +710,8 @@ async function loadUp(){try{S.up=await A('/update/status');S.upAt=Date.now();S.u
 function upDot(on){document.querySelectorAll('#tb [data-t=ov],#side [data-t=ov]').forEach(b=>{let d=b.querySelector('.rdot');if(on&&!d){d=document.createElement('i');d.className='rdot';b.appendChild(d)}else if(!on&&d)d.remove()})}
 function upHook(){const u=S.st&&S.st.update;if(!u)return;upDot(!!u.dot);if(S.upShown||document.querySelector('.mask'))return;
  if(u.busy||u.result){S.upShown=1;loadUp().then(()=>openUp())}else if(u.popup){S.upShown=1;loadUp().then(()=>{if(S.up&&S.up.newer)openUp('offer')})}}
-function mdLite(t){return esc(t).split('\n').map(l=>{l=l.replace(/\*\*(.+?)\*\*/g,'<b>$1</b>').replace(/`([^`]+)`/g,'<code>$1</code>');
- if(/^#{1,4}\s/.test(l))return `<div class="un-h">${l.replace(/^#+\s*/,'')}</div>`;if(/^\s*[-*]\s+/.test(l))return `<div class="un-li">${l.replace(/^\s*[-*]\s+/,'')}</div>`;return l.trim()?`<div>${l}</div>`:'<div class="un-sp"></div>'}).join('')}
+function mdLite(t){return esc(t).split('\n').map(l=>{if(/^\s*```/.test(l))return'';l=l.replace(/\*\*(.+?)\*\*/g,'<b>$1</b>').replace(/`([^`]+)`/g,'<code>$1</code>');
+ if(/^#{1,4}\s/.test(l))return `<div class="un-h">${l.replace(/^#+\s*/,'')}</div>`;if(/^\s{2,}[-*]\s+/.test(l))return `<div class="un-li un-li2">${l.replace(/^\s*[-*]\s+/,'')}</div>`;if(/^\s*[-*]\s+/.test(l))return `<div class="un-li">${l.replace(/^\s*[-*]\s+/,'')}</div>`;return l.trim()?`<div>${l}</div>`:'<div class="un-sp"></div>'}).join('')}
 const pubDay=s=>s?new Date(s).toLocaleDateString('zh-CN',{...tz,month:'numeric',day:'numeric'})+' 发布':'';
 function upSpace(u){const s=u.space;if(!s||s.mode=='flash')return'';return `<div class="banner ${s.mode=='none'?'bad':'warn'} up-sp"><span>${esc(s.msg)}</span></div>`}
 function upOffer(u){const r=u.latest,no=u.space&&u.space.mode=='none',sch=u.scheduled==r.ver;
