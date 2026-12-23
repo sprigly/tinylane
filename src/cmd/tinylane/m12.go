@@ -428,13 +428,45 @@ func matchCustomRule(r Rule, host string, ips []string, srcIP string) bool {
 	return false
 }
 
-// ---------------- 按需流媒体 / AI 解锁快检 ----------------
+// ---------------- 按需流媒体 / AI 解锁快检（11 项 · 4 并发池限流 · 零常驻内存） ----------------
 
 type unlockItem struct {
 	K      string `json:"k"`
+	Group  string `json:"group"`  // ai | media
 	Name   string `json:"name"`
 	Status string `json:"status"` // ok | partial | no | err
 	Detail string `json:"detail"`
+}
+
+var (
+	reNFReg  = regexp.MustCompile(`(?i)netflix\.com/([a-z]{2})(?:-[a-z]{2})?/title/`)
+	reLocReg = regexp.MustCompile(`(?i)/(?:[a-z]{2})-([a-z]{2})(?:/|$|\?)`)
+	reYTGL   = regexp.MustCompile(`"(?:INNERTUBE_CONTEXT_GL|countryCode)"\s*:\s*"([A-Z]{2})"`)
+	reTTReg  = regexp.MustCompile(`"region"\s*:\s*"([A-Z]{2})"`)
+)
+
+func parseNetflixRegion(origURL string) string {
+	if m := reNFReg.FindStringSubmatch(origURL); m != nil {
+		return strings.ToUpper(m[1])
+	}
+	if strings.Contains(strings.ToLower(origURL), "netflix.com/title/") {
+		return "US"
+	}
+	return ""
+}
+
+func parseLocaleRegion(loc string) string {
+	if m := reLocReg.FindStringSubmatch(loc); m != nil {
+		return strings.ToUpper(m[1])
+	}
+	return ""
+}
+
+func withReg(base, reg string) string {
+	if reg != "" {
+		return base + " · " + reg
+	}
+	return base
 }
 
 func (d *Daemon) probeMuLock() *sync.Mutex {
@@ -464,86 +496,219 @@ func (d *Daemon) probeUnlock(name string) (map[string]any, error) {
 		},
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}
-	fetch := func(u string) (int, string, string, error) {
+	fetch := func(u string, limit int64) (int, string, http.Header, string, error) {
 		req, _ := http.NewRequest("GET", u, nil)
 		req.Header.Set("User-Agent", "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36")
 		req.Header.Set("Accept-Language", "en-US,en;q=0.9")
 		resp, err := hc.Do(req)
 		if err != nil {
-			return 0, "", "", err
+			return 0, "", nil, "", err
 		}
 		defer resp.Body.Close()
-		b, _ := io.ReadAll(io.LimitReader(resp.Body, 16<<10))
-		return resp.StatusCode, resp.Header.Get("Location"), string(b), nil
+		b, _ := io.ReadAll(io.LimitReader(resp.Body, limit))
+		return resp.StatusCode, resp.Header.Get("Location"), resp.Header, string(b), nil
 	}
 
-	items := make([]unlockItem, 4)
+	items := make([]unlockItem, 11)
+	sem := make(chan struct{}, 4) // 固定 4 并发池，严格控低内存峰值
 	var wg sync.WaitGroup
 	run := func(idx int, fn func() unlockItem) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
+			sem <- struct{}{}
+			defer func() { <-sem }()
 			items[idx] = fn()
 		}()
 	}
+
+	// ---- AI 与搜索（4 项）----
 	run(0, func() unlockItem {
-		code, _, body, err := fetch("https://api.openai.com/v1/models")
+		code, _, _, body, err := fetch("https://api.openai.com/v1/models", 8<<10)
 		if err != nil {
-			return unlockItem{"chatgpt", "ChatGPT / OpenAI", "err", "连接超时"}
+			return unlockItem{"chatgpt", "ai", "ChatGPT / OpenAI", "err", "连接超时"}
 		}
 		lb := strings.ToLower(body)
 		if code == 401 || code == 200 {
-			return unlockItem{"chatgpt", "ChatGPT / OpenAI", "ok", "已解锁"}
+			return unlockItem{"chatgpt", "ai", "ChatGPT / OpenAI", "ok", "已解锁"}
 		}
 		if strings.Contains(lb, "unsupported_country") || strings.Contains(lb, "region_territory") {
-			return unlockItem{"chatgpt", "ChatGPT / OpenAI", "no", "地区不支持"}
-		}
-		return unlockItem{"chatgpt", "ChatGPT / OpenAI", "partial", fmt.Sprintf("可能受限（HTTP %d）", code)}
-	})
-	run(1, func() unlockItem {
-		code, loc, body, err := fetch("https://claude.ai/login")
-		if err != nil {
-			return unlockItem{"claude", "Claude", "err", "连接超时"}
-		}
-		ll := strings.ToLower(loc + " " + body)
-		if strings.Contains(ll, "unavailable") {
-			return unlockItem{"claude", "Claude", "no", "地区不支持"}
-		}
-		if code == 200 || code == 301 || code == 302 || code == 307 {
-			return unlockItem{"claude", "Claude", "ok", "已解锁"}
+			return unlockItem{"chatgpt", "ai", "ChatGPT / OpenAI", "no", "地区不支持"}
 		}
 		if code == 403 {
-			return unlockItem{"claude", "Claude", "partial", "触发人机验证"}
+			return unlockItem{"chatgpt", "ai", "ChatGPT / OpenAI", "partial", "触发风控（403）"}
 		}
-		return unlockItem{"claude", "Claude", "no", fmt.Sprintf("不可用（HTTP %d）", code)}
+		return unlockItem{"chatgpt", "ai", "ChatGPT / OpenAI", "partial", fmt.Sprintf("可能受限（HTTP %d）", code)}
 	})
-	run(2, func() unlockItem {
-		code, _, _, err := fetch("https://www.netflix.com/title/81280792")
+	run(1, func() unlockItem {
+		code, loc, _, body, err := fetch("https://claude.ai/login", 16<<10)
 		if err != nil {
-			return unlockItem{"netflix", "Netflix", "err", "连接超时"}
-		}
-		switch code {
-		case 200, 301, 302:
-			return unlockItem{"netflix", "Netflix", "ok", "全解锁（非自制剧）"}
-		case 404:
-			return unlockItem{"netflix", "Netflix", "partial", "仅自制剧"}
-		default:
-			return unlockItem{"netflix", "Netflix", "no", fmt.Sprintf("不可用（HTTP %d）", code)}
-		}
-	})
-	run(3, func() unlockItem {
-		code, loc, body, err := fetch("https://www.disneyplus.com/")
-		if err != nil {
-			return unlockItem{"disney", "Disney+", "err", "连接超时"}
+			return unlockItem{"claude", "ai", "Claude", "err", "连接超时"}
 		}
 		ll := strings.ToLower(loc + " " + body)
 		if strings.Contains(ll, "unavailable") {
-			return unlockItem{"disney", "Disney+", "no", "地区不支持"}
+			return unlockItem{"claude", "ai", "Claude", "no", "地区不支持"}
 		}
 		if code == 200 || code == 301 || code == 302 || code == 307 {
-			return unlockItem{"disney", "Disney+", "ok", "已解锁"}
+			return unlockItem{"claude", "ai", "Claude", "ok", "已解锁"}
 		}
-		return unlockItem{"disney", "Disney+", "no", fmt.Sprintf("受限（HTTP %d）", code)}
+		if code == 403 {
+			return unlockItem{"claude", "ai", "Claude", "partial", "触发人机验证"}
+		}
+		return unlockItem{"claude", "ai", "Claude", "no", fmt.Sprintf("不可用（HTTP %d）", code)}
+	})
+	run(2, func() unlockItem {
+		code, loc, _, body, err := fetch("https://gemini.google.com/", 32<<10)
+		if err != nil {
+			return unlockItem{"gemini", "ai", "Google Gemini", "err", "连接超时"}
+		}
+		ll := strings.ToLower(loc)
+		lb := strings.ToLower(body)
+		if strings.Contains(ll, "/faq") || strings.Contains(ll, "supported-countries") ||
+			strings.Contains(lb, "isn't currently supported") || strings.Contains(lb, "not available in your country") ||
+			strings.Contains(lb, "region not supported") {
+			return unlockItem{"gemini", "ai", "Google Gemini", "no", "地区不支持"}
+		}
+		if code == 200 || (code >= 300 && code < 400 && (strings.Contains(ll, "accounts.google") || strings.Contains(ll, "consent.google") || strings.Contains(ll, "gemini.google.com/app"))) {
+			return unlockItem{"gemini", "ai", "Google Gemini", "ok", "已解锁"}
+		}
+		return unlockItem{"gemini", "ai", "Google Gemini", "no", fmt.Sprintf("受限（HTTP %d）", code)}
+	})
+	run(3, func() unlockItem {
+		code, loc, _, body, err := fetch("https://www.google.com/search?q=tinylane&hl=en", 8<<10)
+		if err != nil {
+			return unlockItem{"google", "ai", "Google 搜索", "err", "连接超时"}
+		}
+		ll := strings.ToLower(loc)
+		lb := strings.ToLower(body)
+		if strings.Contains(ll, "google.cn") {
+			return unlockItem{"google", "ai", "Google 搜索", "no", "疑似送中（跳转 CN）"}
+		}
+		if code == 429 || strings.Contains(ll, "/sorry/") || strings.Contains(lb, "google.com/sorry") {
+			return unlockItem{"google", "ai", "Google 搜索", "partial", "触发人机验证"}
+		}
+		if code == 200 || (code >= 300 && code < 400 && strings.Contains(ll, "consent.google")) {
+			return unlockItem{"google", "ai", "Google 搜索", "ok", "正常（无验证码）"}
+		}
+		return unlockItem{"google", "ai", "Google 搜索", "partial", fmt.Sprintf("异常（HTTP %d）", code)}
+	})
+
+	// ---- 流媒体与影音（7 项）----
+	run(4, func() unlockItem {
+		code, _, hdr, _, err := fetch("https://www.netflix.com/title/81280792", 8<<10)
+		if err != nil {
+			return unlockItem{"netflix", "media", "Netflix", "err", "连接超时"}
+		}
+		reg := parseNetflixRegion(hdr.Get("x-originating-url"))
+		switch code {
+		case 200, 301, 302:
+			return unlockItem{"netflix", "media", "Netflix", "ok", withReg("全解锁（非自制剧）", reg)}
+		case 404:
+			return unlockItem{"netflix", "media", "Netflix", "partial", withReg("仅自制剧", reg)}
+		case 403:
+			return unlockItem{"netflix", "media", "Netflix", "no", "不可用（IP 受限）"}
+		default:
+			return unlockItem{"netflix", "media", "Netflix", "no", fmt.Sprintf("不可用（HTTP %d）", code)}
+		}
+	})
+	run(5, func() unlockItem {
+		code, loc, _, body, err := fetch("https://www.disneyplus.com/", 16<<10)
+		if err != nil {
+			return unlockItem{"disney", "media", "Disney+", "err", "连接超时"}
+		}
+		ll := strings.ToLower(loc + " " + body)
+		if strings.Contains(ll, "unavailable") {
+			return unlockItem{"disney", "media", "Disney+", "no", "地区不支持"}
+		}
+		if code == 200 || code == 301 || code == 302 || code == 307 {
+			return unlockItem{"disney", "media", "Disney+", "ok", withReg("已解锁", parseLocaleRegion(loc))}
+		}
+		return unlockItem{"disney", "media", "Disney+", "no", fmt.Sprintf("受限（HTTP %d）", code)}
+	})
+	run(6, func() unlockItem {
+		code, loc, _, body, err := fetch("https://www.youtube.com/premium", 96<<10)
+		if err != nil {
+			return unlockItem{"youtube", "media", "YouTube Premium", "err", "连接超时"}
+		}
+		if strings.Contains(strings.ToLower(body), "not available in your country") {
+			return unlockItem{"youtube", "media", "YouTube Premium", "no", "地区不支持"}
+		}
+		if m := reYTGL.FindStringSubmatch(body); m != nil {
+			reg := m[1]
+			if reg == "CN" {
+				return unlockItem{"youtube", "media", "YouTube Premium", "no", "疑似送中（CN）"}
+			}
+			return unlockItem{"youtube", "media", "YouTube Premium", "ok", "已解锁 · " + reg}
+		}
+		if code == 200 || (code >= 300 && code < 400 && strings.Contains(strings.ToLower(loc), "consent.youtube")) {
+			return unlockItem{"youtube", "media", "YouTube Premium", "ok", "已解锁"}
+		}
+		return unlockItem{"youtube", "media", "YouTube Premium", "no", fmt.Sprintf("不可用（HTTP %d）", code)}
+	})
+	run(7, func() unlockItem {
+		code, _, _, body, err := fetch("https://www.tiktok.com/explore", 160<<10)
+		if err != nil {
+			return unlockItem{"tiktok", "media", "TikTok", "err", "连接超时"}
+		}
+		if m := reTTReg.FindStringSubmatch(body); m != nil {
+			reg := m[1]
+			if reg == "CN" || reg == "HK" {
+				return unlockItem{"tiktok", "media", "TikTok", "no", "地区不支持（" + reg + "）"}
+			}
+			return unlockItem{"tiktok", "media", "TikTok", "ok", "已解锁 · " + reg}
+		}
+		if code == 403 || code == 451 {
+			return unlockItem{"tiktok", "media", "TikTok", "no", "地区不支持"}
+		}
+		return unlockItem{"tiktok", "media", "TikTok", "partial", "未识别到地区"}
+	})
+	run(8, func() unlockItem {
+		code, _, _, body, err := fetch("https://spclient.wg.spotify.com/signup/public/v1/account?validate=1&country=XX", 4<<10)
+		if err != nil {
+			return unlockItem{"spotify", "media", "Spotify", "err", "连接超时"}
+		}
+		var sp struct {
+			Status  int    `json:"status"`
+			Country string `json:"country"`
+		}
+		if json.Unmarshal([]byte(body), &sp) == nil && sp.Country != "" && sp.Status != 320 {
+			return unlockItem{"spotify", "media", "Spotify", "ok", "已解锁 · " + strings.ToUpper(sp.Country)}
+		}
+		if sp.Status == 320 || code == 403 {
+			return unlockItem{"spotify", "media", "Spotify", "no", "地区不支持"}
+		}
+		return unlockItem{"spotify", "media", "Spotify", "no", fmt.Sprintf("不可用（HTTP %d）", code)}
+	})
+	run(9, func() unlockItem {
+		code, _, _, body, err := fetch("https://api.bilibili.com/pgc/player/web/playurl?avid=18281381&cid=29892777&qn=0&type=&otype=json&ep_id=183799&fourk=1&fnver=0&fnval=16&module=bangumi", 4<<10)
+		if err != nil {
+			return unlockItem{"bilibili", "media", "Bilibili 港澳台", "err", "连接超时"}
+		}
+		var bl struct {
+			Code int `json:"code"`
+		}
+		if json.Unmarshal([]byte(body), &bl) == nil {
+			if bl.Code == 0 {
+				return unlockItem{"bilibili", "media", "Bilibili 港澳台", "ok", "已解锁（港澳台）"}
+			}
+			if bl.Code == -10403 {
+				return unlockItem{"bilibili", "media", "Bilibili 港澳台", "no", "地区不支持"}
+			}
+		}
+		return unlockItem{"bilibili", "media", "Bilibili 港澳台", "no", fmt.Sprintf("不可用（HTTP %d）", code)}
+	})
+	run(10, func() unlockItem {
+		code, _, _, body, err := fetch("https://ani.gamer.com.tw/ajax/token.php?adID=89422&sn=14667", 4<<10)
+		if err != nil {
+			return unlockItem{"bahamut", "media", "动画疯 Bahamut", "err", "连接超时"}
+		}
+		var bh struct {
+			AnimeSn int `json:"animeSn"`
+		}
+		if code == 200 && json.Unmarshal([]byte(body), &bh) == nil && bh.AnimeSn > 0 {
+			return unlockItem{"bahamut", "media", "动画疯 Bahamut", "ok", "已解锁（台湾）"}
+		}
+		return unlockItem{"bahamut", "media", "动画疯 Bahamut", "no", "仅限台湾"}
 	})
 	wg.Wait()
 	out := map[string]any{"node": name, "items": items}

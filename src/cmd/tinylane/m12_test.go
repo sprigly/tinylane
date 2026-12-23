@@ -222,3 +222,21 @@ func TestBetaChannelSemverAndTag(t *testing.T) {
 		t.Fatalf("prerelease should also accept stable signature: %v", err)
 	}
 }
+
+func TestUnlockRegionParsers(t *testing.T) {
+	if got := parseNetflixRegion("https://www.netflix.com/jp/title/81280792"); got != "JP" {
+		t.Fatalf("expected JP, got %q", got)
+	}
+	if got := parseNetflixRegion("https://www.netflix.com/hk-en/title/81280792"); got != "HK" {
+		t.Fatalf("expected HK, got %q", got)
+	}
+	if got := parseNetflixRegion("http://www.netflix.com/title/81280792"); got != "US" {
+		t.Fatalf("expected US, got %q", got)
+	}
+	if got := parseLocaleRegion("https://www.disneyplus.com/en-sg/home"); got != "SG" {
+		t.Fatalf("expected SG, got %q", got)
+	}
+	if got := withReg("已解锁", "TW"); got != "已解锁 · TW" {
+		t.Fatalf("unexpected withReg: %q", got)
+	}
+}

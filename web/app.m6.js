@@ -102,5 +102,4 @@ setInterval(()=>{const b=document.querySelector('[data-k=rawpend] b');if(b&&S.st
 // ---- iOS 大标题折叠（事件驱动，不再定时空转轮询）----
 (()=>{const hd=document.querySelector('header');let on=null;
  const up=()=>{const s=scrollY>28;if(s!==on){on=s;hd.classList.toggle('scrolled',s)}if(s)syncTitle()};
- addEventListener('scroll',up,{passive:true});
- const f=document.getElementById('ftr');const ft=setInterval(()=>{if(f&&S.st&&!f.dataset.v){f.dataset.v=1;f.textContent='TinyLane '+S.st.version+' · sing-box 1.14.4';clearInterval(ft)}},1500)})();
+ addEventListener('scroll',up,{passive:true})})();

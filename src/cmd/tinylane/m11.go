@@ -25,6 +25,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"html"
 	"io"
 	"net/http"
 	"net/url"
@@ -548,6 +549,7 @@ type Updater struct {
 	d              *Daemon
 	root           string
 	api            string
+	webURL         string
 	repo           string
 	arch           string
 	init           string
@@ -561,6 +563,11 @@ type Updater struct {
 	items   []trialItem
 	trial   bool
 	checkMu sync.Mutex
+
+	pinMu    sync.Mutex
+	pinCache []pinnedRepo
+	pinAt    time.Time
+	pinOK    bool
 
 	// 测试替身
 	now       func() time.Time
@@ -588,6 +595,7 @@ func newUpdater(d *Daemon) *Updater {
 	u := &Updater{d: d,
 		root:    envOr("TINYLANE_UPD_ROOT", "/"),
 		api:     strings.TrimRight(envOr("TINYLANE_UPD_API", "https://api.github.com"), "/"),
+		webURL:  strings.TrimRight(envOr("TINYLANE_UPD_WEB", "https://github.com"), "/"),
 		repo:    envOr("TINYLANE_UPD_REPO", "sprigly/tinylane"),
 		arch:    runtime.GOARCH,
 		cnURL:   envOr("TINYLANE_UPD_CHECK_CN", "https://www.baidu.com/"),
@@ -2043,6 +2051,15 @@ func (p *Panel) routesM11() map[string]handler {
 			}
 			return x.Status(), nil
 		},
+		"GET /about/pinned": func(r *http.Request, _ map[string]json.RawMessage) (any, error) {
+			x, err := u()
+			if err != nil {
+				return nil, err
+			}
+			ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
+			defer cancel()
+			return x.Pinned(ctx, r.URL.Query().Get("refresh") == "1"), nil
+		},
 		"POST /update/ack": func(r *http.Request, _ map[string]json.RawMessage) (any, error) {
 			x, err := u()
 			if err != nil {
@@ -2107,4 +2124,156 @@ func (u *Updater) loadSessions() {
 		}
 	}
 	p.mu.Unlock()
+}
+
+// ---------------- 关于页：按需动态拉取作者 GitHub 置顶项目（按星标降序最多 5 个，内存缓存 6 小时） ----------------
+
+const (
+	pinnedMax   = 5
+	pinnedTTL   = 6 * time.Hour
+	pinnedCoolS = 30 * time.Second
+)
+
+type pinnedRepo struct {
+	Name  string `json:"name"`
+	Repo  string `json:"repo"`
+	URL   string `json:"url"`
+	Desc  string `json:"desc,omitempty"`
+	Lang  string `json:"lang,omitempty"`
+	Color string `json:"color,omitempty"`
+	Stars string `json:"stars,omitempty"`
+}
+
+var (
+	rePinBox   = regexp.MustCompile(`(?s)<div class="js-pinned-items-reorder-container">(.*?)</ol>`)
+	rePinHead  = regexp.MustCompile(`(?s)<h2[^>]*>(.*?)</h2>`)
+	rePinItem  = regexp.MustCompile(`(?s)<li\b[^>]*pinned-item-list-item[^>]*>(.*?)</li>`)
+	rePinHref  = regexp.MustCompile(`href="/([^"/?#]+/[^"/?#]+)"[^>]*>\s*<span class="repo">([^<]+)</span>`)
+	rePinDesc  = regexp.MustCompile(`(?s)<p class="pinned-item-desc[^"]*">(.*?)</p>`)
+	rePinLang  = regexp.MustCompile(`itemprop="programmingLanguage">([^<]+)</span>`)
+	rePinColor = regexp.MustCompile(`repo-language-color"[^>]*style="background-color:\s*(#[0-9a-fA-F]{3,6})`)
+	rePinStars = regexp.MustCompile(`(?s)aria-label="stars?".*?</svg>\s*([0-9][0-9.,kKmM]*)`)
+	reHTMLTag  = regexp.MustCompile(`<[^>]+>`)
+	reSpaces   = regexp.MustCompile(`\s+`)
+)
+
+func parseStarCount(s string) int64 {
+	s = strings.ToLower(strings.TrimSpace(strings.ReplaceAll(s, ",", "")))
+	if s == "" {
+		return 0
+	}
+	mul := 1.0
+	if strings.HasSuffix(s, "k") {
+		mul, s = 1e3, strings.TrimSuffix(s, "k")
+	} else if strings.HasSuffix(s, "m") {
+		mul, s = 1e6, strings.TrimSuffix(s, "m")
+	}
+	v, err := strconv.ParseFloat(s, 64)
+	if err != nil || v < 0 {
+		return 0
+	}
+	return int64(v * mul)
+}
+
+func parsePinnedHTML(body string) ([]pinnedRepo, bool) {
+	box := rePinBox.FindStringSubmatch(body)
+	if box == nil {
+		if strings.Contains(body, "Popular repositories") {
+			return []pinnedRepo{}, true
+		}
+		return nil, false
+	}
+	hd := rePinHead.FindStringSubmatch(box[1])
+	if hd == nil || !strings.Contains(strings.ToLower(reHTMLTag.ReplaceAllString(hd[1], " ")), "pinned") {
+		return []pinnedRepo{}, true
+	}
+	items := rePinItem.FindAllStringSubmatch(box[1], -1)
+	out := make([]pinnedRepo, 0, len(items))
+	for _, it := range items {
+		seg := it[1]
+		hm := rePinHref.FindStringSubmatch(seg)
+		if hm == nil {
+			continue
+		}
+		rp := pinnedRepo{
+			Repo: hm[1],
+			Name: strings.TrimSpace(html.UnescapeString(hm[2])),
+			URL:  "https://github.com/" + hm[1],
+		}
+		if dm := rePinDesc.FindStringSubmatch(seg); dm != nil {
+			txt := html.UnescapeString(reHTMLTag.ReplaceAllString(dm[1], " "))
+			rp.Desc = strings.TrimSpace(reSpaces.ReplaceAllString(txt, " "))
+		}
+		if lm := rePinLang.FindStringSubmatch(seg); lm != nil {
+			rp.Lang = strings.TrimSpace(html.UnescapeString(lm[1]))
+		}
+		if cm := rePinColor.FindStringSubmatch(seg); cm != nil {
+			rp.Color = cm[1]
+		}
+		if sm := rePinStars.FindStringSubmatch(seg); sm != nil {
+			rp.Stars = strings.TrimSpace(sm[1])
+		}
+		out = append(out, rp)
+	}
+	sort.SliceStable(out, func(i, j int) bool {
+		return parseStarCount(out[i].Stars) > parseStarCount(out[j].Stars)
+	})
+	if len(out) > pinnedMax {
+		out = out[:pinnedMax]
+	}
+	return out, true
+}
+
+func (u *Updater) repoOwner() string {
+	if i := strings.IndexByte(u.repo, '/'); i > 0 {
+		return u.repo[:i]
+	}
+	return "sprigly"
+}
+
+func (u *Updater) Pinned(ctx context.Context, force bool) map[string]any {
+	owner := u.repoOwner()
+	now := u.now()
+	u.pinMu.Lock()
+	cached := append([]pinnedRepo(nil), u.pinCache...)
+	pinAt := u.pinAt
+	pinOK := u.pinOK
+	u.pinMu.Unlock()
+
+	fresh := pinOK && now.Sub(pinAt) < pinnedTTL
+	throttled := force && pinOK && now.Sub(pinAt) < pinnedCoolS
+	if (fresh && !force) || throttled {
+		return map[string]any{"user": owner, "max": pinnedMax, "repos": cached, "updated": pinAt.Unix()}
+	}
+
+	var body string
+	err := u.get(ctx, u.webURL+"/"+owner, 15*time.Second, func(r *http.Response) error {
+		b, e := io.ReadAll(io.LimitReader(r.Body, 512<<10))
+		body = string(b)
+		return e
+	})
+	if err == nil {
+		if repos, ok := parsePinnedHTML(body); ok {
+			u.pinMu.Lock()
+			u.pinCache = repos
+			u.pinAt = now
+			u.pinOK = true
+			u.pinMu.Unlock()
+			return map[string]any{"user": owner, "max": pinnedMax, "repos": repos, "updated": now.Unix()}
+		}
+		err = errors.New("未解析到 GitHub 置顶信息")
+	}
+
+	if pinOK {
+		return map[string]any{"user": owner, "max": pinnedMax, "repos": cached, "updated": pinAt.Unix(), "err": updShortErr(err)}
+	}
+	fb := []pinnedRepo{{
+		Name:  "tinylane",
+		Repo:  u.repo,
+		URL:   "https://github.com/" + u.repo,
+		Desc:  "专为 128–256 MB 内存 OpenWrt 路由器打造的极简单文件透明代理与网关面板。",
+		Lang:  "Go",
+		Color: "#00ADD8",
+	}}
+	return map[string]any{"user": owner, "max": pinnedMax, "repos": fb, "fallback": true, "err": updShortErr(err)}
 }

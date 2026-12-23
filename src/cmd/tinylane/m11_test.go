@@ -740,3 +740,57 @@ func TestM11CheckIntervalAndETag(t *testing.T) {
 		t.Fatalf("Status 应返回 check_hours=1：%v", st["check_hours"])
 	}
 }
+
+func TestM11PinnedParserAndCache(t *testing.T) {
+	item := func(n int, stars string, label string) string {
+		return fmt.Sprintf(`<li class="pinned-item-list-item"><div class="pinned-item-list-item-content"><a href="/sprigly/repo%d"><span class="repo">repo%d</span></a><p class="pinned-item-desc">Desc &amp; %d</p><span class="repo-language-color" style="background-color: #00ADD8"></span><span itemprop="programmingLanguage">Go</span><svg aria-label="%s"></svg> %s</div></li>`, n, n, n, label, stars)
+	}
+	var sb strings.Builder
+	sb.WriteString(`<div class="js-pinned-items-reorder-container"><h2>Pinned</h2><ol>`)
+	sb.WriteString(item(1, "1", "star"))
+	sb.WriteString(item(2, "5", "stars"))
+	sb.WriteString(item(3, "1.2k", "stars"))
+	sb.WriteString(item(4, "20", "stars"))
+	sb.WriteString(item(5, "0", "stars"))
+	sb.WriteString(item(6, "12", "stars"))
+	sb.WriteString(`</ol></div>`)
+
+	repos, ok := parsePinnedHTML(sb.String())
+	if !ok || len(repos) != 5 {
+		t.Fatalf("默认最多返回 5 个置顶项目，实际 ok=%v len=%d", ok, len(repos))
+	}
+	// 应按星标数降序：repo3(1.2k) > repo4(20) > repo6(12) > repo2(5) > repo1(1)
+	want := []string{"repo3", "repo4", "repo6", "repo2", "repo1"}
+	for i, w := range want {
+		if repos[i].Name != w {
+			t.Fatalf("第 %d 位应为 %s，实际 %s（%+v）", i, w, repos[i].Name, repos)
+		}
+	}
+	if repos[4].Stars != "1" || repos[0].Desc != "Desc & 3" || repos[0].Color != "#00ADD8" {
+		t.Fatalf("解析字段不对：%+v", repos)
+	}
+	// 无 Pinned（只有 Popular repositories）应返回空列表而非误把热门仓库当置顶
+	pop, ok := parsePinnedHTML(`<div><h2>Popular repositories</h2><ol></ol></div>`)
+	if !ok || len(pop) != 0 {
+		t.Fatalf("Popular repositories 不应被当成置顶：ok=%v len=%d", ok, len(pop))
+	}
+
+	hits := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits++
+		fmt.Fprint(w, `<div class="js-pinned-items-reorder-container"><h2>Pinned</h2><ol>`+item(1, "1", "star")+`</ol></div>`)
+	}))
+	defer srv.Close()
+
+	e := newFakeEnv(t, "0.5.0")
+	u := e.updater("0.5.0", okFns())
+	u.webURL = srv.URL
+	res := u.Pinned(context.Background(), false)
+	if hits != 1 || len(res["repos"].([]pinnedRepo)) != 1 || res["max"] != 5 {
+		t.Fatalf("首次应拉取 1 个置顶项目且 max=5：hits=%d res=%#v", hits, res)
+	}
+	res2 := u.Pinned(context.Background(), false)
+	if hits != 1 || len(res2["repos"].([]pinnedRepo)) != 1 {
+		t.Fatalf("6 小时内应命中缓存：hits=%d", hits)
+	}
+}

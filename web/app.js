@@ -12,7 +12,7 @@ const svg=k=>`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-
 const MODES={rule:'规则分流',global:'全局代理',direct:'全局直连'};
 const MT={domain:'完整域名',domain_suffix:'域名后缀',domain_keyword:'关键词',domain_regex:'正则',ip_cidr:'IP 段',port:'端口',source_ip:'来源 IP'};
 const LS=localStorage;
-const S={rx:{},tab:LS.tl_tab||'ov',theme:LS.tl_theme||'auto',accent:LS.tl_accent||'blue',ndSort:LS.tl_ndsort||'pri',gCol:(()=>{try{return JSON.parse(LS.tl_gcol||'{}')}catch(e){return{}}})(),gExp:{},allNd:false,ndLim:{},st:null,lv:{traffic:[]},cx:null,lgv:'dev',appView:false,paused:false,q:'',sub:['rule','net','wd','gn','sys','about'].includes(LS.tl_sub)?LS.tl_sub:'rule',ord:{},rules:null,busy:{}};
+const S={rx:{},tab:LS.tl_tab||'ov',theme:LS.tl_theme||'auto',accent:LS.tl_accent||'blue',ndSort:LS.tl_ndsort||'pri',ndQ:'',ndOk:LS.tl_ndok=='1',gCol:(()=>{try{return JSON.parse(LS.tl_gcol||'{}')}catch(e){return{}}})(),gExp:{},allNd:false,ndLim:{},st:null,lv:{traffic:[]},cx:null,lgv:'dev',appView:false,paused:false,q:'',sub:['rule','net','wd','gn','sys','about'].includes(LS.tl_sub)?LS.tl_sub:'rule',ord:{},rules:null,busy:{}};
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const fmtR=b=>b>=1048576?(b/1048576).toFixed(1)+' MB/s':b>=1024?Math.round(b/1024)+' KB/s':Math.round(b||0)+' B/s';
 const fmtB=b=>b>=1073741824?(b/1073741824).toFixed(2)+' GB':b>=1048576?(b/1048576).toFixed(1)+' MB':Math.round((b||0)/1024)+' KB';
@@ -76,7 +76,10 @@ const DIC={
  shield:'<path d="M12 3l7 3v5c0 5-3.2 8.4-7 10-3.8-1.6-7-5-7-10V6l7-3z"/>',
  bolt:'<path d="M13 2L4 14h7l-1 8 9-12h-7l1-8z"/>',
  arrow:'<path d="M5 12h14M13 5l7 7-7 7"/>',
- pulse:'<path d="M3 12h4l3-7 4 14 3-7h4"/>'
+ pulse:'<path d="M3 12h4l3-7 4 14 3-7h4"/>',
+ pin:'<path d="M12 17v5M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16h14v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"/>',
+ repo:'<path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/>',
+ star:'<polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/>'
 };
 const dsvg=k=>`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${DIC[k]||DIC.plug}</svg>`;
 function goTab(k){S.tab=LS.tl_tab=k;S.ic=null;nav();render();scrollTo(0,0);upDot(S.st&&S.st.update&&S.st.update.dot);if(S.tab=='ov'&&!S.mh){S.mhAt=0;loadMH().then(()=>S.tab=='ov'&&render())}if(['ov','dv','lg'].includes(S.tab))loadConns()}
@@ -153,33 +156,42 @@ ${subWarn?`<div class="callout dl" style="margin-bottom:12px" data-go="sb">${dsv
 ${mhCard()}`};
 function lockTag(g){return g.strict?`<span class="tag t-blk" title="组里没有可用节点时断网，不回落直连">${dsvg('shield')}断网保护</span>`:''}
 function ndRow(d){const h=d.health||{};return `<div class="mem nb"><div class="row"><div class="nm"><div class="nm-top"><span class="nm-txt">${esc(d.name)}</span></div></div>${lat(h)}</div><div class="row"><div class="tags">${ptag(d.type)}${egTag(d)}<span class="tag">${d.source=='manual'?'手动':'订阅'}</span>${h.heavy_at?`<span class="mut tp">↓${kb(h.down_kbps)} ↑${kb(h.up_kbps)}</span>`:''}</div><div class="trail">${d.mtu!==undefined?`<span class="mut tp">MTU</span><div class="sw sm ${d.mtu?'on':''}" data-mtu="${esc(d.name)}" title="MTU 修正"></div>`:''}<button class="btn" data-ulk="${esc(d.name)}">解锁</button><button class="btn" data-tn="${esc(d.name)}">测速</button>${d.source=='manual'||(d.source.startsWith('sub:')&&!S.st.subs.some(s=>'sub:'+s.name==d.source))?`<button class="btn dan" data-dn="${esc(d.name)}">删</button>`:''}</div></div></div>`}
+function ndDead(d){const h=(typeof d=='string'?nodeBy(d):d)?.health||{};return h.delay_at>0&&(!h.delay||h.fail_streak>=2)}
+function ndHit(d,keepNow){const q=(S.ndQ||'').trim().toLowerCase();const nd=typeof d=='string'?nodeBy(d):d;
+ if(S.ndOk&&!keepNow&&ndDead(nd))return false;
+ if(!q)return true;
+ return ((nd.name||'')+' '+(nd.type||'')+' '+(nd.egress?.cc||'')+' '+(nd.egress?.org||'')).toLowerCase().includes(q)}
 function ndSecs(st){const subs=st.subs||[],ks=subs.map(s=>'sub:'+s.name),sec=[...subs.map(s=>({k:'sub:'+s.name,n:s.name,l:[]})),{k:'manual',n:'手动',l:[]},{k:'other',n:'其他',l:[]}];
- st.nodes.forEach(d=>{const i=d.source=='manual'?subs.length:ks.indexOf(d.source);sec[i>=0?i:subs.length+1].l.push(d)});
- const open=LS.tl_ndsec||'';return sec.filter((x,i)=>i<subs.length||x.l.length).map(x=>{const on=x.k==open,ok=x.l.filter(d=>d.health&&d.health.delay).length,lim=S.ndLim[x.k]||5,rem=x.l.length-lim;
- return `<div class="nsec ${on?'on':''}" data-k="ns${esc(x.k)}"><div class="nsh" data-ns="${esc(x.k)}" role="button" aria-expanded="${on}"><div class="nst"><b>${esc(x.n)}</b><div class="mut">${x.l.length} 个节点 · ${ok} 个可用${x.k=='other'?' · 订阅已删除':''}</div></div>${x.l.length?`<button class="btn" data-nsd="${esc(x.k)}">测延迟</button>`:''}<span class="chev" aria-hidden="true">›</span></div>${on?`<div class="nsb">${x.l.slice(0,lim).map(ndRow).join('')||'<p class="mut" style="padding:10px 0">这个订阅还没有节点</p>'}${rem>0?`<button class="gmore-line" data-ndmore="${esc(x.k)}">加载更多 · 还有 ${rem} 个 ▾</button>`:''}</div>`:''}</div>`}).join('')||'<p class="mut">还没有节点</p>'}
+ st.nodes.forEach(d=>{if(!ndHit(d,false))return;const i=d.source=='manual'?subs.length:ks.indexOf(d.source);sec[i>=0?i:subs.length+1].l.push(d)});
+ const open=LS.tl_ndsec||'';const flt=!!(S.ndQ.trim()||S.ndOk);return sec.filter((x,i)=>i<subs.length||x.l.length).map(x=>{const on=flt?x.l.length>0:x.k==open,ok=x.l.filter(d=>d.health&&d.health.delay).length,lim=flt?x.l.length:(S.ndLim[x.k]||5),rem=x.l.length-lim;
+ return `<div class="nsec ${on?'on':''}" data-k="ns${esc(x.k)}"><div class="nsh" data-ns="${esc(x.k)}" role="button" aria-expanded="${on}"><div class="nst"><b>${esc(x.n)}</b><div class="mut">${x.l.length} 个节点 · ${ok} 个可用${x.k=='other'?' · 订阅已删除':''}</div></div>${x.l.length?`<button class="btn" data-nsd="${esc(x.k)}">测延迟</button>`:''}<span class="chev" aria-hidden="true">›</span></div>${on?`<div class="nsb">${x.l.slice(0,lim).map(ndRow).join('')||'<p class="mut" style="padding:10px 0">没有匹配的节点</p>'}${rem>0?`<button class="gmore-line" data-ndmore="${esc(x.k)}">加载更多 · 还有 ${rem} 个 ▾</button>`:''}</div>`:''}</div>`}).join('')||'<p class="mut">还没有节点</p>'}
 function ndSecNodes(k){const st=S.st,ks=st.subs.map(s=>'sub:'+s.name);return st.nodes.filter(d=>k=='manual'?d.source=='manual':k=='other'?d.source!='manual'&&!ks.includes(d.source):d.source==k)}
-V.nd=()=>{const st=S.st,byLat=S.ndSort=='lat',ng=st.groups.length;
+V.nd=()=>{const st=S.st,byLat=S.ndSort=='lat',ng=st.groups.length,flt=!!(S.ndQ.trim()||S.ndOk);
  const dVal=n=>{const d=nodeBy(n).health?.delay;return d>0?d:999999};
- return `<div class="nd-hd"><h2>节点 <span class="mut">${ng} 组 · ${st.nodes.length} 节点</span></h2><div class="seg"><button data-ndsort="pri" class="${!byLat?'on':''}">优先级</button><button data-ndsort="lat" class="${byLat?'on':''}">按延迟</button></div></div><div class="cards-2">${st.groups.map((g,gi)=>{const m=g.eff.filter(n=>!g.auto.includes(n)),fo=g.type=='failover',held=g.hold_until*1e3>Date.now(),col=!!S.gCol[g.name],exp=!!S.gExp[g.name],lim=5,trunc=!exp&&g.eff.length>lim;
+ return `<div class="nd-hd"><h2>节点 <span class="mut">${ng} 组 · ${st.nodes.length} 节点</span></h2><div class="seg"><button data-ndsort="pri" class="${!byLat?'on':''}">优先级</button><button data-ndsort="lat" class="${byLat?'on':''}">按延迟</button></div></div>
+<div class="nd-flt"><input id="ndq" placeholder="搜索节点名称 / 地区 / 协议" value="${esc(S.ndQ)}">${S.ndQ?'<button class="chip" data-ndclr>清除</button>':''}<button class="chip ${S.ndOk?'on':''}" data-ndok>隐藏超时</button></div>
+<div class="cards-2">${st.groups.map((g,gi)=>{const eff=flt?g.eff.filter(n=>ndHit(n,n==g.now)):g.eff,m=eff.filter(n=>!g.auto.includes(n)),fo=g.type=='failover',held=g.hold_until*1e3>Date.now(),col=!!S.gCol[g.name],exp=!!S.gExp[g.name]||flt,lim=5,trunc=!exp&&eff.length>lim;
  const row=(n,i,au,nodrag)=>{const d=nodeBy(n),h=d.health||{};return `<div class="mem ${n==g.now?'active ':''}${au||nodrag?'':'drag'}" data-k="${esc(n)}" data-n="${esc(n)}">${nodrag?'':au?'<span class="hdl au" aria-hidden="true">⠿</span>':'<span class="hdl" aria-label="拖动排序">⠿</span>'}<div class="nm dl" data-sel="${gi},${esc(n)}"><div class="nm-top"><span class="no">${i+1}</span><span class="nm-txt">${esc(n)}</span>${n==g.now?'<span class="inuse">使用中</span>':''}</div><div class="nm-sub">${ptag(d.type)}${au?'<span class="tag">自动</span>':''}${egTag(d)}${h.heavy_at?`<span class="mut tp">↓${kb(h.down_kbps)} ↑${kb(h.up_kbps)}</span>`:''}</div></div>${lat(h)}</div>`};
  const pickVis=arr=>{if(!trunc)return arr.map((n,i)=>[n,i]);const vis=arr.slice(0,4).map((n,i)=>[n,i]);const ni=arr.indexOf(g.now);if(ni>=4)vis[3]=[arr[ni],ni];return vis};
  let listHTML='';
  if(!col){
-  if(byLat||trunc){
-   const ordered=byLat?[...g.eff].sort((a,b)=>dVal(a)-dVal(b)):g.eff;
+  if(!eff.length&&flt){
+   listHTML='<p class="mut sm2" style="padding:10px 2px">没有匹配的节点</p>';
+  }else if(byLat||trunc||flt){
+   const ordered=byLat?[...eff].sort((a,b)=>dVal(a)-dVal(b)):eff;
    listHTML=`<div class="alist">${pickVis(ordered).map(([n,i])=>row(n,i,g.auto.includes(n),1)).join('')}</div>`;
   }else{
    listHTML=`<div class="dlist" data-gi="${gi}">${m.map((n,i)=>row(n,i,0,0)).join('')}</div>${g.auto.length?`<div class="alist">${g.auto.map((n,i)=>row(n,m.length+i,1,0)).join('')}</div>`:''}`;
   }
-  if(g.eff.length>lim)listHTML+=`<button class="gmore-line" data-gexp="${esc(g.name)}">${trunc?`展开全部 ${g.eff.length} 个节点 ▾`:'收起列表 ▴'}</button>`;
+  if(!flt&&eff.length>lim)listHTML+=`<button class="gmore-line" data-gexp="${esc(g.name)}">${trunc?`展开全部 ${eff.length} 个节点 ▾`:'收起列表 ▴'}</button>`;
  }
  const canUlk=g.now&&g.now!='direct'&&g.now!='block'&&nodeBy(g.now).type!='?';
  const nowNd=nodeBy(g.now),nowH=nowNd.health||{};
  const mvBtns=ng>1?`<span class="gmv"><button class="btn" data-gmv="${gi},-1" ${gi==0?'disabled':''} title="上移策略组" aria-label="上移">↑</button><button class="btn" data-gmv="${gi},1" ${gi==ng-1?'disabled':''} title="下移策略组" aria-label="下移">↓</button></span>`:'';
- return `<div class="card${col?' gcol':''}"><div class="ghd"><h3><button class="gcol-btn" data-gcol="${esc(g.name)}" aria-expanded="${!col}"><i class="gchev">▾</i><span>${esc(gl(g))}</span></button></h3><button class="btn soft" style="height:28px;font-size:12px;padding:0 10px" data-test="${gi}">测延迟</button>${canUlk?`<button class="btn ghost" style="height:28px;font-size:12px" data-ulk="${esc(g.now)}" title="检测当前节点的 AI 与流媒体解锁">解锁</button>`:''}<button class="btn ghost" style="height:28px;font-size:12px" data-eg="${gi}">编辑</button></div><div class="gtags"><span class="tag">${fo?'自动切换':'手动选择'}</span>${lockTag(g)}${g.filter||g.exclude?`<span class="mut" style="font-size:11.5px">${esc([g.filter?'含「'+g.filter+'」':'',g.exclude?'排「'+g.exclude+'」':''].filter(Boolean).join(' · '))} · ${g.eff.length} 项</span>`:`<span class="mut" style="font-size:11.5px">${g.eff.length} 节点</span>`}${mvBtns}</div>
+ return `<div class="card${col?' gcol':''}"><div class="ghd"><h3><button class="gcol-btn" data-gcol="${esc(g.name)}" aria-expanded="${!col}"><i class="gchev">▾</i><span>${esc(gl(g))}</span></button></h3><button class="btn soft" style="height:28px;font-size:12px;padding:0 10px" data-test="${gi}">测延迟</button>${canUlk?`<button class="btn ghost" style="height:28px;font-size:12px" data-ulk="${esc(g.now)}" title="检测当前节点的 AI 与流媒体解锁">解锁</button>`:''}<button class="btn ghost" style="height:28px;font-size:12px" data-eg="${gi}">编辑</button></div><div class="gtags"><span class="tag">${fo?'自动切换':'手动选择'}</span>${lockTag(g)}${g.filter||g.exclude?`<span class="mut" style="font-size:11.5px">${esc([g.filter?'含「'+g.filter+'」':'',g.exclude?'排「'+g.exclude+'」':''].filter(Boolean).join(' · '))} · ${flt?eff.length+'/'+g.eff.length:g.eff.length} 项</span>`:`<span class="mut" style="font-size:11.5px">${flt?eff.length+'/'+g.eff.length:g.eff.length} 节点</span>`}${mvBtns}</div>
 ${col?`<div class="gsum" data-gcol="${esc(g.name)}">${ptag(nowNd.type)}<span class="gsum-nm">${esc(g.now||'—')}</span>${lat(nowH)}</div>`:`${held?`<div class="callout" style="margin-bottom:10px">${dsvg('lock')}<div class="co-tx">已锁定至 ${tfmt(g.hold_until)}</div><button class="btn" style="height:26px;font-size:12px;padding:0 9px" data-auto="${gi}">恢复自动</button></div>`:''}${g.now=='direct'?'<div class="banner" style="margin-bottom:8px"><span>组内节点全部不可用，暂时直连；恢复后自动切回</span></div>':''}${!g.eff.length?`<div class="banner bad" style="margin-bottom:8px"><span>组里没有节点：${g.strict?'流量将被拒绝':'流量将直连'}</span></div>`:''}${g.note?`<div class="mut sm2" style="margin-bottom:6px">${esc(relab(g.note))}</div>`:''}
 ${listHTML}
-<div class="mut" style="font-size:11.5px;margin-top:8px;padding-left:2px">${byLat?'按延迟从低到高排序 · 切回优先级可拖动调序':trunc?'点击节点切换 · 展开全部后可拖动调整顺序':fo?'点击节点立即锁定 · 长按拖动调整优先级':'点击节点切换 · 长按拖动调整顺序'}</div>`}</div>`}).join('')}</div>
+<div class="mut" style="font-size:11.5px;margin-top:8px;padding-left:2px">${flt?'已按筛选条件过滤 · 清除筛选后可拖动调序':byLat?'按延迟从低到高排序 · 切回优先级可拖动调序':trunc?'点击节点切换 · 展开全部后可拖动调整顺序':fo?'点击节点立即锁定 · 长按拖动调整优先级':'点击节点切换 · 长按拖动调整顺序'}</div>`}</div>`}).join('')}</div>
 <button class="btn dash" data-a="addgroup">＋ 新建策略组</button>
 <div class="card${S.allNd?'':' gcol'}"><div class="ghd" style="${S.allNd?'':'margin-bottom:0'}"><h3><button class="gcol-btn" data-allnd aria-expanded="${!!S.allNd}"><i class="gchev">▾</i><span>全部节点</span></button></h3><span class="mut sm2">${st.nodes.length} 节点</span><button class="btn soft" style="height:28px;font-size:12px;padding:0 10px" data-a="addnode">＋ 手动添加</button></div>${S.allNd?`${ndSecs(st)}<p class="mut" style="font-size:11.5px;margin-top:10px">测速消耗下载 ${Math.round(st.watchdog.down_bytes/1024)} KB 与上传 ${Math.round(st.watchdog.up_bytes/1024)} KB；解锁检测按需实时探测。</p>`:''}</div>`};
 const maskURL=u=>{const m=/^(\w+:\/\/[^/]+)(\/[^/?#]*)?/.exec(u||'');return m?m[1]+(m[2]&&m[2].length>1?m[2]+'/•••':'/•••'):'•••'};
@@ -323,24 +335,49 @@ function notifyCard(){const n=S.st.notify||{};return `<div class="card"><h3>告�
 function gnView(){return `<div class="cols"><div>${guestCard()}</div><div>${notifyCard()}</div></div>`}
 function sysView(){const st=S.st;return `<div class="cols"><div>${updCard()}</div><div><div class="card"><h3>外观与配置备份</h3><div class="set">面板登录<span class="mut sm2" style="text-align:right">与 LuCI 共用 root 密码<br><a href="//${location.hostname}/cgi-bin/luci/admin/system/admin" target="_top" style="color:var(--acc)">在 LuCI 修改密码</a></span></div><div class="set">外观<div class="seg"><button data-th="auto" class="${S.theme=='auto'?'on':''}">自动</button><button data-th="light" class="${S.theme=='light'?'on':''}">暖纸</button><button data-th="dark" class="${S.theme=='dark'?'on':''}">深墨</button></div></div><div class="set">强调色<div class="seg"><button data-ac="blue" class="${S.accent!='teal'?'on':''}">靛蓝</button><button data-ac="teal" class="${S.accent=='teal'?'on':''}">青碧</button></div></div><div class="set">配置备份<div class="trail"><a class="btn" href="/api/export" download>导出</a><button class="btn" data-a="import">导入…</button></div></div><div class="set">高级模式<button class="btn" data-a="raw">原始配置</button></div><div class="set">账号会话<button class="btn dan" data-a="logout">退出登录</button></div></div>
 <div class="card"><h3>系统状态</h3><div class="kv"><div><span>版本</span>${esc(st.version)}</div><div><span>内核内存</span>${fmtB(st.rss.core)}</div><div><span>守护进程</span>${fmtB(st.rss.daemon)}</div><div><span>内核状态</span>${st.core_up?'运行中':'未响应'}</div><div><span>内核重启</span>${st.core_restarts} 次</div><div><span>自保状态</span>${st.fallback?'直连中':'正常'}</div></div></div></div></div>`}
-const GH_PROJECTS=[
- {name:'TinyLane',repo:'sprigly/tinylane',lang:'Go',pin:true,desc:'专为 128–256 MB 内存 OpenWrt 路由器打造的极简单文件透明代理与网关面板，内置裁剪版 sing-box 与 nftables 国内直连。'},
- {name:'Looma · 拾光',repo:'sprigly/Looma',lang:'Swift',desc:'100% 原生 macOS 本地优先工作台，集灵感记录、项目推进、Markdown 文档与 Liquid Glass AI 助手于一体，零外部依赖。'},
- {name:'local-model-capability-postcard',repo:'sprigly/local-model-capability-postcard',lang:'JavaScript',desc:'对本地大语言模型运行可复现能力测试，并一键导出离线能力明信片卡片。'},
- {name:'issue-draft-lifeboat',repo:'sprigly/issue-draft-lifeboat',lang:'JavaScript',desc:'本地优先浏览器扩展，自动保存与恢复 GitHub 新建 Issue 草稿，防止误关丢失。'}
-];
+async function loadPinned(force){if(S.pinLoading)return;S.pinLoading=1;try{S.pin=await A('/about/pinned'+(force?'?refresh=1':''));if(force&&!S.pin.err)toast('置顶项目已同步')}catch(e){if(force)toast('✗ 同步失败：'+e.message,1)}finally{S.pinLoading=0;if(S.tab=='st'&&S.sub=='about')render()}}
 function aboutView(){const st=S.st,v=st.version?'v'+String(st.version).replace(/^v/,''):'';const isBeta=/-/.test(v);
- return `<div class="cols"><div><div class="card">
- <div class="ab-hero"><div class="logo"><i></i></div><div class="ab-hero-t"><div class="ab-nm">TinyLane <span class="tag">${esc(v)}</span>${isBeta?'<span class="tag t-warn">测试版</span>':''}</div><p>单文件、极低内存占用的 OpenWrt 透明代理与家庭网络管理面板。</p></div></div>
- <div class="set"><span>转发内核</span><span class="rov mono">sing-box 1.14.4</span></div>
- <div class="set"><span>开源协议</span><span class="rov">GPL-3.0</span></div>
- <div class="set"><span>项目源码</span><a class="ab-link mono" href="https://github.com/sprigly/tinylane" target="_blank" rel="noopener noreferrer">sprigly/tinylane ↗</a></div>
- <div class="set"><span>更新日志</span><a class="ab-link" href="https://github.com/sprigly/tinylane/releases" target="_blank" rel="noopener noreferrer">查看 Releases ↗</a></div>
- <div class="set"><span>问题反馈</span><a class="ab-link" href="https://github.com/sprigly/tinylane/issues" target="_blank" rel="noopener noreferrer">提交 Issue ↗</a></div>
-</div></div><div><div class="card"><h3>作者与开源项目</h3>
- <div class="ab-author"><div class="ab-av">L</div><div class="ab-au-b"><div class="ab-hd"><b>Liam</b><span class="mut mono sm2">@sprigly</span></div><div class="ab-bio">Tinkering with small tools that make dev life easier.</div></div><a class="btn soft" href="https://github.com/sprigly" target="_blank" rel="noopener noreferrer">GitHub ↗</a></div>
- <div class="ab-repos">${GH_PROJECTS.map(p=>`<a class="ab-repo" href="https://github.com/${p.repo}" target="_blank" rel="noopener noreferrer"><div class="ab-repo-hd"><b>${esc(p.name)}</b>${p.pin?'<span class="tag t-warn">置顶</span>':''}<span class="tag">${esc(p.lang)}</span><span class="ab-ext">↗</span></div><p>${esc(p.desc)}</p></a>`).join('')}</div>
-</div></div></div>`}
+ if(!S.pin&&!S.pinLoading)setTimeout(()=>loadPinned(false),0);
+ const p=S.pin,repos=p&&Array.isArray(p.repos)?p.repos:null,mx=p?.max||5,owner=p?.user||'sprigly';
+ const body=!repos?'<div class="ab-empty">正在从 GitHub 同步置顶项目…</div>':repos.length?`<div class="ab-grid ${repos.length>1?'multi':''}">${repos.map(r=>`<a class="ab-pin" href="${esc(r.url||'https://github.com/'+r.repo)}" target="_blank" rel="noopener noreferrer">
+  <div class="ab-pin-top"><span class="ab-rico">${dsvg('repo')}</span><b>${esc(r.name)}</b><span class="ab-ext">↗</span></div>
+  ${r.desc?`<p class="ab-pin-desc">${esc(r.desc)}</p>`:''}
+  <div class="ab-pin-ft">${r.lang?`<span class="ab-lang"><i class="ab-ldot" ${r.color?`style="background:${esc(r.color)}"`:''}></i>${esc(r.lang)}</span>`:''}${r.stars?`<span class="ab-star">${dsvg('star')}${esc(r.stars)}</span>`:''}<span class="ab-slug">${esc(r.repo)}</span></div>
+ </a>`).join('')}</div>`:`<div class="ab-empty">当前 GitHub 主页暂未置顶任何项目</div>`;
+ return `<div class="ab-wrap">
+ <div class="card ab-brand">
+  <div class="ab-app-ico"></div>
+  <div class="ab-title"><span>TinyLane</span><span class="tag">${esc(v)}</span>${isBeta?'<span class="tag t-warn">测试版</span>':''}</div>
+  <p class="ab-sub">专为 128–256 MB 内存 OpenWrt 打造的极简单文件透明代理与家庭网关</p>
+  <div class="ab-specs">
+   <div><small>转发内核</small><b class="mono">sing-box 1.14.4</b></div>
+   <div><small>开源协议</small><b>GPL-3.0</b></div>
+   <div><small>运行模式</small><b>单文件 · 零依赖</b></div>
+  </div>
+  <div class="ab-actions">
+   <a class="btn soft" href="https://github.com/sprigly/tinylane" target="_blank" rel="noopener noreferrer">项目源码 ↗</a>
+   <a class="btn" href="https://github.com/sprigly/tinylane/releases" target="_blank" rel="noopener noreferrer">更新日志 ↗</a>
+   <a class="btn" href="https://github.com/sprigly/tinylane/issues" target="_blank" rel="noopener noreferrer">反馈建议 ↗</a>
+  </div>
+ </div>
+ <div class="card">
+  <div class="ab-me">
+   <div class="ab-av">L</div>
+   <div class="ab-me-b">
+    <div class="ab-me-hd"><b>Liam</b><span class="ab-handle">@${esc(owner)}</span></div>
+    <div class="ab-bio">Tinkering with small tools that make dev life easier.</div>
+   </div>
+   <a class="btn soft" href="https://github.com/${esc(owner)}" target="_blank" rel="noopener noreferrer">主页 ↗</a>
+  </div>
+  <div class="ab-sec">
+   <span class="ab-sec-l">${dsvg('pin')}GitHub 置顶项目${repos?`<span class="ab-sec-cnt">${repos.length} / ${mx}</span>`:''}</span>
+   <button class="btn ghost" style="height:28px;font-size:12px" data-a="pinref">${S.pinLoading?'同步中…':'刷新'}</button>
+  </div>
+  ${body}
+  ${p?.fallback?'<p class="ab-foot">暂无法连接 GitHub，已显示默认项目，恢复联网后点「刷新」即可同步。</p>':''}
+  <a class="ab-more" href="https://github.com/${esc(owner)}?tab=repositories" target="_blank" rel="noopener noreferrer"><span>查看更多开源项目 ↗</span></a>
+ </div>
+</div>`}
 function syncTitle(){const nt=$('#ntitle');if(!nt)return;const h=document.querySelector('#view h2');const t=h?(h.firstChild?.textContent||'').trim():'';if(nt.textContent!==t)nt.textContent=t}
 function render(){if(!S.st||S.dragging)return;const v=$('#view');const chg=v.dataset.tab!==S.tab||!v.firstChild;
  if(chg){v.innerHTML=V[S.tab]();v.dataset.tab=S.tab;v.classList.remove('tab-in');void v.offsetWidth;v.classList.add('tab-in')}else patch(v,V[S.tab]());
@@ -379,11 +416,14 @@ function initDelegate(){const v=$('#view');
    if(a=='rawok')return act('/raw/confirm',{},'已保留改动',e);
    if(a=='rawundo')return act('/raw/rollback',{},'已恢复原配置',e);
    if(a=='gwifi')return gwifiSheet();
+   if(a=='pinref')return loadPinned(true);
    if(a=='gnew'){const nv=!st.guest.new_device_default;if(nv)confirmSheet('打开「新设备默认算访客」？','现在在线和有租约的设备都会记为家人。之后新出现的设备只能直连上网，直到你在设备页把它设为家人。',()=>act('/guest/newdefault',{on:true},'已开启'));else act('/guest/newdefault',{on:false},'已关闭');return}
   }
   if((e=hit('[data-auto]'))){ev.stopPropagation();return act('/auto',{group:st.groups[+e.dataset.auto].name},'已恢复自动切换',e)}
   if((e=hit('[data-go]'))){goTab(e.dataset.go);return}
   if((e=hit('[data-ndsort]'))){S.ndSort=LS.tl_ndsort=e.dataset.ndsort;return render()}
+  if((e=hit('[data-ndok]'))){S.ndOk=!S.ndOk;LS.tl_ndok=S.ndOk?'1':'0';return render()}
+  if((e=hit('[data-ndclr]'))){S.ndQ='';return render()}
   if((e=hit('[data-gcol]'))){const k=e.dataset.gcol;S.gCol[k]=!S.gCol[k];if(!S.gCol[k])delete S.gCol[k];LS.tl_gcol=JSON.stringify(S.gCol);return render()}
   if((e=hit('[data-gexp]'))){const k=e.dataset.gexp;S.gExp[k]=!S.gExp[k];return render()}
   if((e=hit('[data-gmv]'))){ev.stopPropagation();const[gi,dir]=e.dataset.gmv.split(',').map(Number),ni=gi+dir;if(ni<0||ni>=st.groups.length)return;
@@ -419,7 +459,7 @@ function initDelegate(){const v=$('#view');
   if((e=hit('[data-qr]'))){ev.stopPropagation();return quickRule(e.dataset.qr)}
   if((e=hit('[data-dl]')))return openDrawer(e.dataset.dl);
   if((e=hit('[data-av]'))){S.appView=!S.appView;return render()}
-  if((e=hit('[data-sub]'))){S.sub=LS.tl_sub=e.dataset.sub;S.optEdit=0;if(S.sub=='sys'&&!S.up)loadUp().then(render);return render()}
+  if((e=hit('[data-sub]'))){S.sub=LS.tl_sub=e.dataset.sub;S.optEdit=0;if(S.sub=='sys'&&!S.up)loadUp().then(render);if(S.sub=='about'&&!S.pin)loadPinned(false);return render()}
   if((e=hit('[data-redit]')))return ruleSheet(+e.dataset.redit);
   if((e=hit('[data-ron]'))){const R=S.rules||(S.rules=JSON.parse(JSON.stringify(st.rules)));R[+e.dataset.ron].disabled=!R[+e.dataset.ron].disabled;return render()}
   if((e=hit('[data-rdel]'))){ev.stopPropagation();const idx=+e.dataset.rdel,cur=S.rules||st.rules,nm=relab(cur[idx]?.name||'这条规则');
@@ -448,6 +488,7 @@ function initDelegate(){const v=$('#view');
  });
  v.addEventListener('input',ev=>{const id=ev.target.id;
   if(id=='ix')S.impEdit=1;
+  else if(id=='ndq'){S.ndQ=ev.target.value;render()}
   else if(id=='fq'){S.q=ev.target.value;upLog(true)}
   else if(id=='hq'){S.hq=ev.target.value;clearTimeout(S.hqt);S.hqt=setTimeout(loadHist,400)}
   else if(ev.target.closest('#o_rates')||['o_ml','o_to','a_rt','a_wd','a_cn','a_bm','nf_url','d_cn','d_fg','w_int','w_hvy','w_fail','w_rec','w_hold','w_url'].includes(id))S.optEdit=1;
@@ -502,11 +543,14 @@ function diagSheet(){const devs=(S.cx?.devices||[]).filter(d=>d.ip);
    </div>`;
   }catch(e){toast('✗ '+e.message,1)}finally{b.disabled=false;b.textContent='开始诊断'}};
  m.querySelector('#dg_go').onclick=run;m.querySelector('#dg_h').onkeydown=e=>{if(e.key=='Enter')run()};setTimeout(()=>m.querySelector('#dg_h').focus(),60)})}
-async function unlockSheet(name){const m=sheet(`<h3>解锁快检 · ${esc(name)}</h3><div id="ulk_b"><p class="mut sm2" style="padding:18px 0;text-align:center">正在经该节点探测 ChatGPT · Claude · Netflix · Disney+ …</p></div><div class="btns"><button class="btn" id="ulk_x">关闭</button></div>`,m=>{m.querySelector('#ulk_x').onclick=()=>m.remove()});
+async function unlockSheet(name){const m=sheet(`<h3>解锁快检 · ${esc(name)}</h3><div id="ulk_b"><p class="mut sm2" style="padding:18px 0;text-align:center">正在经该节点探测 11 项 AI 与流媒体解锁状态…</p></div><div class="btns"><button class="btn" id="ulk_x">关闭</button></div>`,m=>{m.querySelector('#ulk_x').onclick=()=>m.remove()});
  try{const r=await A('/node/unlock',{node:name});if(!m.isConnected)return;
-  const cls={ok:'t-dir',partial:'t-warn',no:'t-blk',err:''};
-  const eg=r.egress&&r.egress.ip?`<div class="mut sm2" style="margin:-6px 0 10px">出口 ${esc(r.egress.cc?r.egress.cc+' ':'')}${esc(r.egress.ip)}${r.egress.org?' · '+esc(r.egress.org):''}</div>`:'';
-  m.querySelector('#ulk_b').innerHTML=eg+(r.items||[]).map(x=>`<div class="ulk-row"><b>${esc(x.name)}</b><span class="tag ${cls[x.status]||''}">${esc(x.detail)}</span></div>`).join('')+'<p class="mut" style="font-size:11.5px;margin-top:10px">按需实时探测，仅消耗几十 KB 流量，不占后台常驻内存。</p>';
+  const cls={ok:'t-dir',partial:'t-warn',no:'t-blk',err:''},items=r.items||[];
+  const okN=items.filter(x=>x.status=='ok').length;
+  const eg=r.egress&&r.egress.ip?`出口 ${esc(r.egress.cc?r.egress.cc+' ':'')}${esc(r.egress.ip)}${r.egress.org?' · '+esc(r.egress.org):''} · `:'';
+  const sec=(title,arr)=>arr.length?`<div class="ulk-sec">${title}</div>`+arr.map(x=>`<div class="ulk-row"><b>${esc(x.name)}</b><span class="tag ${cls[x.status]||''}">${esc(x.detail)}</span></div>`).join(''):'';
+  const ai=items.filter(x=>x.group=='ai'),med=items.filter(x=>x.group!='ai');
+  m.querySelector('#ulk_b').innerHTML=`<div class="mut sm2" style="margin:-6px 0 8px">${eg}已解锁 ${okN} / ${items.length} 项</div>`+(ai.length?sec('AI 与搜索',ai)+sec('流媒体与影音',med):sec('检测结果',items))+'<p class="mut" style="font-size:11.5px;margin-top:10px">按需实时探测（4 并发限流），测完即释放，不占常驻内存。</p>';
  }catch(e){if(m.isConnected)m.querySelector('#ulk_b').innerHTML=`<div class="banner bad"><span>检测失败：${esc(e.message)}</span></div>`}}
 function quickRule(dom){const st=S.st,opts=[['direct','以后直连'],...st.groups.map(g=>[g.name,'以后走 '+gl(g)]),['block','拒绝']];
  sheet(`<h3>快捷规则</h3><div class="mono" style="margin-bottom:10px;overflow-wrap:anywhere">${esc(dom)}</div>${opts.map(([o,n])=>`<button class="opt" style="width:100%" data-o="${esc(o)}">${esc(n)}</button>`).join('')}<p class="mut" style="font-size:11.5px;margin-top:8px">添加为「完整域名」规则，放在最前面，立即生效。</p>`,
