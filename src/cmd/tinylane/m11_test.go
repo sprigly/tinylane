@@ -111,6 +111,7 @@ func fakeELF(ver string) []byte {
 	b := make([]byte, 200<<10)
 	rand.Read(b)
 	copy(b, "\x7fELF")
+	b[5] = 1
 	m := elfMachine(runtime.GOARCH)
 	b[18], b[19] = byte(m), byte(m>>8)
 	copy(b[150<<10:], "tinylane version "+ver+"\x00")

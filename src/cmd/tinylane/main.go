@@ -46,7 +46,7 @@ func usage() {
   tinylane select [-i ...] <组> [节点]           查看/切换组的当前节点
   tinylane mode [-i ...] [rule|global|direct]    查看/切换运行模式（不重启）
   tinylane daemon [-i tinylane.json] [-c config.json] [-D dir]   守护进程：内核看护 + 面板 + 看门狗 + 订阅（procd 用这个）
-  tinylane passwd [-i tinylane.json] [--random | --hash H]      设置面板密码（只存哈希）
+  tinylane passwd [-i tinylane.json] --clear                    删除旧配置里遗留的独立面板密码哈希（现统一用 root 密码 / LuCI 登录）
   tinylane group-type [-i tinylane.json] <组> select|failover    设置组类型（failover = 看门狗自动切换）
   tinylane version
 `, tlVersion, C.Version)

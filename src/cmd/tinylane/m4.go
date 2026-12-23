@@ -263,8 +263,10 @@ func (h *History) query(ip, q string, hours, limit int, kern *KernConns) map[str
 			}
 			total++
 			all = append(all, r)
-			if len(all) > limit*4 { // 控制内存：只保留较新的一段
-				all = all[len(all)-limit:]
+			if len(all) > limit*4 { // 控制内存：原地前移复用底层数组，释放尾部字符串引用
+				n := copy(all, all[len(all)-limit:])
+				clear(all[n:])
+				all = all[:n]
 			}
 		}
 		f.Close()

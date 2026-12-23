@@ -222,8 +222,8 @@ func (p *Panel) luciSSO(w http.ResponseWriter, r *http.Request) {
 				if p.luciSessionOK(ck.Value) {
 					p.newSession(w, ip, ck.Value)
 					p.d.events.add("system", "面板登录（LuCI cookie）来自 "+ip)
+					break
 				}
-				break
 			}
 		}
 	}

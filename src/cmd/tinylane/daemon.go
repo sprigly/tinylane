@@ -845,7 +845,7 @@ func newEventLog(path string) *EventLog {
 		}
 		f.Close()
 		if len(l.list) > 300 {
-			l.list = l.list[len(l.list)-300:]
+			l.list = append([]Event(nil), l.list[len(l.list)-300:]...)
 		}
 	}
 	return l
@@ -856,9 +856,12 @@ func (l *EventLog) add(kind, msg string) {
 	fmt.Fprintf(os.Stderr, "[%s] %s\n", kind, msg)
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	l.list = append(l.list, e)
-	if len(l.list) > 300 {
-		l.list = l.list[len(l.list)-300:]
+	if len(l.list) >= 300 {
+		copy(l.list, l.list[len(l.list)-299:])
+		l.list[299] = e
+		l.list = l.list[:300]
+	} else {
+		l.list = append(l.list, e)
 	}
 	// tmpfs，上限 128 KB：超了就只留内存里的 300 条
 	if st, err := os.Stat(l.path); err == nil && st.Size() > 128<<10 {
@@ -899,9 +902,12 @@ type TrafficRing struct {
 
 func (t *TrafficRing) push(up, down int64) {
 	t.mu.Lock()
-	t.pts = append(t.pts, [2]int64{up, down})
-	if len(t.pts) > 90 {
-		t.pts = t.pts[len(t.pts)-90:]
+	if len(t.pts) >= 90 {
+		copy(t.pts, t.pts[len(t.pts)-89:])
+		t.pts[89] = [2]int64{up, down}
+		t.pts = t.pts[:90]
+	} else {
+		t.pts = append(t.pts, [2]int64{up, down})
 	}
 	t.last = time.Now()
 	t.mu.Unlock()
