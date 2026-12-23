@@ -187,3 +187,15 @@ func TestMergeSubInfoFromNodes(t *testing.T) {
 		t.Fatalf("expected pair quota parse, got %+v", si2)
 	}
 }
+
+func TestBetaChannelSemverAndTag(t *testing.T) {
+	if !isPreTag("v0.5.0-rc1") || !isPreTag("v0.5.0-beta2") || !isPreTag("v0.5.0-m1") {
+		t.Fatalf("valid prerelease tags rejected")
+	}
+	if isPreTag("v0.5.0") || isPreTag("v0.5.0-dirty") {
+		t.Fatalf("invalid prerelease tag accepted")
+	}
+	if !(cmpVer("0.5.0-m1", "0.5.0-beta1") < 0 && cmpVer("0.5.0-beta1", "0.5.0-rc1") < 0 && cmpVer("0.5.0-rc1", "0.5.0") < 0) {
+		t.Fatalf("prerelease semver ordering wrong")
+	}
+}

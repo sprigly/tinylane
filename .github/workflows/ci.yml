@@ -12,7 +12,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   test-and-build:
@@ -64,3 +64,42 @@ jobs:
             M6D_OUT="$RUNNER_TEMP" \
             go test -v -count=1 -tags with_quic,with_clash_api,with_gvisor,with_utls ./cmd/tinylane
           [ -f "$RUNNER_TEMP/m6d-stress.txt" ] && cat "$RUNNER_TEMP/m6d-stress.txt"
+
+      - name: 自动发布测试版预发布包（仅 beta 分支且含预发布版本号）
+        if: github.event_name == 'push' && github.ref == 'refs/heads/beta'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GOARCH: arm64
+          PUB_B64: vhFLnHxnQ4g3mnGRf8Yjw/mB7myftoeGWXyyasc2eKI=
+        run: |
+          VER=$(sed -n 's/^const tlVersion = "\(.*\)"$/\1/p' src/cmd/tinylane/main.go)
+          case "$VER" in
+            *-*) ;;
+            *) echo "跳过预发布：当前版本号 $VER 不含预发布后缀"; exit 0 ;;
+          esac
+          TAG="v${VER}"
+          mkdir -p "$RUNNER_TEMP/beta-dist"
+          cp "$RUNNER_TEMP/tinylane-ci-linux-${GOARCH}" "$RUNNER_TEMP/beta-dist/tinylane-${VER}-linux-${GOARCH}"
+          cp "$RUNNER_TEMP/tinylane-ci-linux-${GOARCH}.gz" "$RUNNER_TEMP/beta-dist/tinylane-${VER}-linux-${GOARCH}.gz"
+          (cd "$RUNNER_TEMP/beta-dist" && sha256sum "tinylane-${VER}-linux-${GOARCH}" "tinylane-${VER}-linux-${GOARCH}.gz" > "SHA256SUMS-${GOARCH}.txt")
+          SIG_DIR="release-sigs/${TAG}"
+          SIGNED_NOTE="（未附离线签名：可手动下载测试；补齐 release-sigs/${TAG}/ 签名后，在面板开启「接收测试版推送」即可一键更新）"
+          if [ -f "${SIG_DIR}/SHA256SUMS-${GOARCH}.txt" ] && [ -f "${SIG_DIR}/SHA256SUMS-${GOARCH}.txt.sig" ]; then
+            if cmp -s "$RUNNER_TEMP/beta-dist/SHA256SUMS-${GOARCH}.txt" "${SIG_DIR}/SHA256SUMS-${GOARCH}.txt"; then
+              { printf '\060\052\060\005\006\003\053\145\160\003\041\000'; echo "$PUB_B64" | base64 -d; } > "$RUNNER_TEMP/pub.der"
+              openssl pkey -pubin -inform DER -in "$RUNNER_TEMP/pub.der" -out "$RUNNER_TEMP/pub.pem"
+              base64 -d "${SIG_DIR}/SHA256SUMS-${GOARCH}.txt.sig" > "$RUNNER_TEMP/sig.bin"
+              if openssl pkeyutl -verify -pubin -inkey "$RUNNER_TEMP/pub.pem" -rawin -in "${SIG_DIR}/SHA256SUMS-${GOARCH}.txt" -sigfile "$RUNNER_TEMP/sig.bin"; then
+                cp "${SIG_DIR}/SHA256SUMS-${GOARCH}.txt.sig" "$RUNNER_TEMP/beta-dist/"
+                SIGNED_NOTE="（已通过 Ed25519 官方签名校验：在面板开启「接收测试版推送」即可一键更新）"
+              fi
+            fi
+          fi
+          NOTES=$(printf '## TinyLane %s（测试版）\n\n由 `beta` 分支 CI 自动构建（commit `%s`）%s\n\n```text\n%s\n```\n' \
+            "$TAG" "${GITHUB_SHA:0:7}" "$SIGNED_NOTE" "$(cat "$RUNNER_TEMP/beta-dist/SHA256SUMS-${GOARCH}.txt")")
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "$RUNNER_TEMP"/beta-dist/* --clobber
+            gh release edit "$TAG" --prerelease --title "TinyLane ${VER} (Beta)" --notes "$NOTES"
+          else
+            gh release create "$TAG" "$RUNNER_TEMP"/beta-dist/* --target beta --prerelease --title "TinyLane ${VER} (Beta)" --notes "$NOTES"
+          fi

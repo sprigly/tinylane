@@ -601,7 +601,7 @@ function mdLite(t){return esc(t).split('\n').map(l=>{l=l.replace(/\*\*(.+?)\*\*/
 const pubDay=s=>s?new Date(s).toLocaleDateString('zh-CN',{...tz,month:'numeric',day:'numeric'})+' 发布':'';
 function upSpace(u){const s=u.space;if(!s||s.mode=='flash')return'';return `<div class="banner ${s.mode=='none'?'bad':'warn'} up-sp"><span>${esc(s.msg)}</span></div>`}
 function upOffer(u){const r=u.latest,no=u.space&&u.space.mode=='none',sch=u.scheduled==r.ver;
- return `<h3>有新版本 v${esc(r.ver)}</h3><div class="mut up-meta">当前 ${esc(u.cur)} · 下载 ${fmtB(r.gz_size)} · ${pubDay(r.published)}</div>
+ return `<h3>有新版本 v${esc(r.ver)}${r.prerelease?' <span class="tag t-warn">测试版</span>':''}</h3><div class="mut up-meta">当前 ${esc(u.cur)} · 下载 ${fmtB(r.gz_size)} · ${pubDay(r.published)}</div>
 <div class="up-notes">${r.notes?mdLite(r.notes):'<span class="mut">这个版本没有写更新说明。</span>'}</div>${upSpace(u)}
 ${r.missing?`<div class="banner bad up-sp"><span>这个版本缺少${esc(r.missing)}，不能自动更新。</span></div>`:''}
 <div class="up-btns"><button class="btn pri" data-uo="now" ${no||r.missing?'disabled':''}>立即更新</button><button class="btn" data-uo="${sch?'unsched':'4am'}" ${no||r.missing?'disabled':''}>${sch?'取消 4:00 更新':'今晚 4:00 更新'}</button>
@@ -643,14 +643,15 @@ function bindUp(m,box){box.querySelectorAll('[data-uo]').forEach(b=>b.onclick=as
  if(k=='now'){b.disabled=true;try{S.up=await A('/update/start',{ver:v});m.upDraw('prog')}catch(err){toast('✗ '+err.message,1);b.disabled=false}}})}
 function updCard(){const u=S.up;if(!u&&!S.upLoading){S.upLoading=1;setTimeout(()=>loadUp().then(()=>{S.upLoading=0;if(S.tab=='st')render()}),0)}if(!u)return `<div class="card"><h3>软件更新</h3><div class="set">当前版本<span class="rov">${esc(S.st.version)}</span></div><p class="mut sm2">读取中…</p></div>`;
  const r=u.latest,busy=u.job&&u.job.phase!='error'||u.trial,pc=u.prev,test=/-/.test(u.cur);
- const line=busy?'正在更新…':u.newer?`有新版本 v${esc(r.ver)}${u.skip==r.ver?'（已跳过）':''}`:r?(test&&r.ver!=u.cur?`当前是测试版，比最新正式版 v${esc(r.ver)} 新`:'已是最新'):u.last_check?'GitHub 上还没有正式版':'还没检查过';
+ const line=busy?'正在更新…':u.newer?`有新${r.prerelease?'测试版':'版本'} v${esc(r.ver)}${u.skip==r.ver?'（已跳过）':''}`:r?(test&&r.ver!=u.cur&&!u.beta?`当前是测试版，比最新正式版 v${esc(r.ver)} 新`:'已是最新'):u.last_check?(u.beta?'GitHub 上还没有可用版本':'GitHub 上还没有正式版'):'还没检查过';
  const ro=v=>`<span class="rov">${v}</span>`;
  return `<div class="card" id="upc"><h3>软件更新</h3><div class="set">当前版本${ro(esc(u.cur))}</div>
-<div class="set"><div>最新正式版<div class="mut sm2">${line}</div></div>${busy?'<button class="btn pri" data-up="prog">查看进度</button>':u.newer?`<button class="btn pri" data-up="open">查看 v${esc(r.ver)}</button>`:ro(r?'v'+esc(r.ver):'—')}</div>
+<div class="set"><div>${u.beta?'最新可用版本':'最新正式版'}${r&&r.prerelease?' <span class="tag t-warn">测试版</span>':''}<div class="mut sm2">${line}</div></div>${busy?'<button class="btn pri" data-up="prog">查看进度</button>':u.newer?`<button class="btn pri" data-up="open">查看 v${esc(r.ver)}</button>`:ro(r?'v'+esc(r.ver):'—')}</div>
 ${u.scheduled&&u.newer?`<div class="banner up-sp"><span>已安排今晚 4:00 更新到 v${esc(u.scheduled)}</span><button class="btn" data-up="unsched">取消</button></div>`:''}
 <div class="set"><div>上次检查<div class="mut sm2">${u.last_check?ago(u.last_check)+' · ':''}每天自动查一次</div></div><button class="btn" data-up="check">检查更新</button></div>
 ${u.check_err?`<p class="mut sm2 up-err">${esc(u.check_err)}</p>`:''}
 <div class="set"><div>自动更新<div class="mut sm2">凌晨 4:00 自动更新正式版（需闪存足够备份旧版）</div></div><div class="sw ${u.auto?'on':''}" data-up="auto"></div></div>
+<div class="set"><div>接收测试版推送<div class="mut sm2">关闭时仅推送正式版；开启后包含 Pre-release 测试版（需官方签名方可一键安装）</div></div><div class="sw ${u.beta?'on':''}" data-up="beta"></div></div>
 <div class="set"><div>退回上一版<div class="mut sm2">${pc?`本地存有 v${esc(pc.ver)}（${pc.where=='flash'?'闪存':'内存，重启后丢失'}）`:'将从 GitHub 下载上一正式版'}</div></div><button class="btn" data-up="revert" ${busy?'disabled':''}>退回…</button></div>
 <p class="mut sm2 up-tip">更新包带 Ed25519 签名校验，更新后自检 3 分钟，异常自动退回。</p></div>`}
 async function handleUpClick(e){const k=e.dataset.up;
@@ -659,6 +660,7 @@ async function handleUpClick(e){const k=e.dataset.up;
  if(k=='prog')return openUp();
  if(k=='unsched'){const r=await act('/update/start',{ver:S.up.scheduled,when:'cancel'},'已取消 4:00 更新',e);if(r){S.up=r;render()}return}
  if(k=='auto'){const nv=!S.up.auto;S.up.auto=nv;e.classList.toggle('on',nv);await act('/update/auto',{on:nv},nv?'自动更新已打开（只在 4:00）':'自动更新已关闭');await loadUp();render();return}
+ if(k=='beta'){const nv=!S.up.beta;S.up.beta=nv;e.classList.toggle('on',nv);const r=await act('/update/beta',{on:nv},nv?'已开启测试版推送':'已关闭测试版推送（仅检查正式版）');if(r)S.up=r;else await loadUp();render();return}
  if(k=='revert'){const i=await act('/update/revert',{},null,e);if(!i)return;
   confirmSheet('退回到 v'+i.ver+'？',i.source=='github'?`路由器上没有存上一版，将从 GitHub 下载 v${i.ver}（约 ${fmtB(i.gz_size)}），校验签名后替换；配置保持现在的。TinyLane 会重启，网络中断约 5 秒。`:'用路由器上保存的上一版和它当时的配置（现在的配置另存为 tinylane.json.before-revert）。TinyLane 会重启，网络中断约 5 秒。退回后不会再提醒当前这个版本。',
    async()=>{try{S.up=await A('/update/revert',{confirm:true,ver:i.ver});openUp()}catch(err){toast('✗ '+err.message,1)}})}}

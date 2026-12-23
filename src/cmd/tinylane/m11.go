@@ -67,19 +67,21 @@ const (
 )
 
 type UpdateConf struct {
-	Auto bool `json:"auto"` // 自动更新：只在 4:00 更新正式版；上一版只能放内存时不自动更新
+	Auto bool `json:"auto"`           // 自动更新：只在 4:00 更新正式版；上一版只能放内存时不自动更新
+	Beta bool `json:"beta,omitempty"` // 接收测试版推送（Pre-release）；默认关闭，关闭时仅检查正式版
 }
 
 // ---------------- 版本比较 ----------------
 
 var verRe = regexp.MustCompile(`^v?(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.]+))?$`)
 var formalTagRe = regexp.MustCompile(`^v\d+\.\d+\.\d+$`)
-var preRe = regexp.MustCompile(`^(m|rc)(\d+)$`)
+var preTagRe = regexp.MustCompile(`^v\d+\.\d+\.\d+-(?:rc|beta|m)\d+$`)
+var preRe = regexp.MustCompile(`^(m|beta|rc)(\d+)$`)
 
 type semver struct {
 	n    [3]int
 	pre  string
-	kind int // 3 正式版 · 2 rcN · 1 mN · 0 其他预发布
+	kind int // 4 正式版 · 3 rcN · 2 betaN · 1 mN · 0 其他预发布
 	pn   int
 }
 
@@ -95,8 +97,10 @@ func parseVer(s string) (semver, bool) {
 	v.pre = m[4]
 	switch pm := preRe.FindStringSubmatch(v.pre); {
 	case v.pre == "":
-		v.kind = 3
+		v.kind = 4
 	case pm != nil && pm[1] == "rc":
+		v.kind, v.pn = 3, atoiSafe(pm[2])
+	case pm != nil && pm[1] == "beta":
 		v.kind, v.pn = 2, atoiSafe(pm[2])
 	case pm != nil:
 		v.kind, v.pn = 1, atoiSafe(pm[2])
@@ -143,6 +147,7 @@ func sign(x int) int {
 }
 
 func isFormalTag(t string) bool { return formalTagRe.MatchString(t) }
+func isPreTag(t string) bool    { return preTagRe.MatchString(t) }
 
 // ---------------- 签名 / 校验 ----------------
 
@@ -420,9 +425,10 @@ type relInfo struct {
 	GzURL     string `json:"gz_url"`
 	SumsURL   string `json:"sums_url"`
 	SigURL    string `json:"sig_url"`
-	GzSize    int64  `json:"gz_size"`
-	RawSize   int64  `json:"raw_size"`
-	Missing   string `json:"missing,omitempty"` // 缺少的构件（不能自动更新）
+	GzSize     int64  `json:"gz_size"`
+	RawSize    int64  `json:"raw_size"`
+	Prerelease bool   `json:"prerelease,omitempty"` // 是否测试版（Pre-release）
+	Missing    string `json:"missing,omitempty"`    // 缺少的构件（不能自动更新）
 }
 
 type ghRelease struct {
@@ -442,7 +448,7 @@ type ghRelease struct {
 
 func relFromGH(g ghRelease, arch string) relInfo {
 	ver := strings.TrimPrefix(g.Tag, "v")
-	r := relInfo{Tag: g.Tag, Ver: ver, Name: g.Name, Published: g.Published, URL: g.HTML}
+	r := relInfo{Tag: g.Tag, Ver: ver, Name: g.Name, Published: g.Published, URL: g.HTML, Prerelease: g.Prerelease || !isFormalTag(g.Tag)}
 	notes := []rune(strings.TrimSpace(g.Body))
 	if len(notes) > updNotesMax {
 		notes = append(notes[:updNotesMax], []rune("…")...)
@@ -645,6 +651,10 @@ func (u *Updater) autoOn() bool {
 	return u.d != nil && u.d.conf() != nil && u.d.conf().Update.Auto
 }
 
+func (u *Updater) betaOn() bool {
+	return u.d != nil && u.d.conf() != nil && u.d.conf().Update.Beta
+}
+
 // ---------------- HTTP（先经代理，失败退直连）----------------
 
 func (u *Updater) get(ctx context.Context, rawURL string, timeout time.Duration, fn func(*http.Response) error) error {
@@ -707,8 +717,11 @@ func (u *Updater) getSmall(ctx context.Context, rawURL string) ([]byte, error) {
 	return b, err
 }
 
-// fetchLatest：/releases/latest；若它不是 vX.Y.Z（或拿不到）就列出最近 30 个挑最大的正式版。
+// fetchLatest：默认只查正式版 vX.Y.Z；开启「接收测试版」时同时包含 Pre-release（vX.Y.Z-rcN / -betaN / -mN）并挑最高版本。
 func (u *Updater) fetchLatest(ctx context.Context) (*relInfo, error) {
+	if u.betaOn() {
+		return u.pickRelease(ctx, true, func(string) bool { return true })
+	}
 	var g ghRelease
 	err := u.getJSON(ctx, "/repos/"+u.repo+"/releases/latest", &g)
 	if err == nil && isFormalTag(g.Tag) && !g.Draft && !g.Prerelease {
@@ -722,6 +735,10 @@ func (u *Updater) fetchLatest(ctx context.Context) (*relInfo, error) {
 }
 
 func (u *Updater) pickFormal(ctx context.Context, ok func(ver string) bool) (*relInfo, error) {
+	return u.pickRelease(ctx, false, ok)
+}
+
+func (u *Updater) pickRelease(ctx context.Context, allowBeta bool, ok func(ver string) bool) (*relInfo, error) {
 	var list []ghRelease
 	if err := u.getJSON(ctx, "/repos/"+u.repo+"/releases?per_page=30", &list); err != nil {
 		return nil, err
@@ -729,7 +746,19 @@ func (u *Updater) pickFormal(ctx context.Context, ok func(ver string) bool) (*re
 	var best *ghRelease
 	for i := range list {
 		g := &list[i]
-		if g.Draft || g.Prerelease || !isFormalTag(g.Tag) || !ok(strings.TrimPrefix(g.Tag, "v")) {
+		if g.Draft {
+			continue
+		}
+		if allowBeta {
+			if !(isFormalTag(g.Tag) || isPreTag(g.Tag)) {
+				continue
+			}
+		} else {
+			if g.Prerelease || !isFormalTag(g.Tag) {
+				continue
+			}
+		}
+		if !ok(strings.TrimPrefix(g.Tag, "v")) {
 			continue
 		}
 		if best == nil || cmpVer(g.Tag, best.Tag) > 0 {
@@ -921,8 +950,8 @@ func (u *Updater) Status() map[string]any {
 	items := append([]trialItem(nil), u.items...)
 	u.mu.Unlock()
 	out := map[string]any{"cur": u.ver, "last_check": st.LastCheck, "check_err": st.CheckErr, "skip": st.Skip, "seen": st.Seen,
-		"scheduled": st.Sched, "auto": u.autoOn(), "job": job}
-	if r := st.Latest; r != nil {
+		"scheduled": st.Sched, "auto": u.autoOn(), "beta": u.betaOn(), "job": job}
+	if r := st.Latest; r != nil && (u.betaOn() || !r.Prerelease) {
 		out["latest"] = r
 		newer := cmpVer(r.Ver, u.ver) > 0
 		out["newer"] = newer
@@ -951,7 +980,7 @@ func (u *Updater) brief() map[string]any {
 	u.mu.Lock()
 	defer u.mu.Unlock()
 	b := map[string]any{"cur": u.ver}
-	if r := u.st.Latest; r != nil && cmpVer(r.Ver, u.ver) > 0 {
+	if r := u.st.Latest; r != nil && (u.betaOn() || !r.Prerelease) && cmpVer(r.Ver, u.ver) > 0 {
 		b["latest"] = r.Ver
 		b["dot"] = r.Ver != u.st.Skip
 		b["popup"] = r.Ver != u.st.Skip && r.Ver != u.st.Seen
@@ -1039,6 +1068,9 @@ func (u *Updater) Start(ver string, auto bool) error {
 	u.mu.Unlock()
 	if rr.Missing != "" {
 		return fmt.Errorf("v%s 缺少 %s，不能自动更新", rr.Ver, rr.Missing)
+	}
+	if auto && rr.Prerelease {
+		return errors.New("凌晨自动更新只安装正式版，测试版请在面板手动更新")
 	}
 	plan := u.space(&rr)
 	if plan.Mode == "none" {
@@ -1823,6 +1855,32 @@ func (p *Panel) routesM11() map[string]handler {
 				m["update"] = um
 				return nil
 			})
+		},
+		"POST /update/beta": func(r *http.Request, in map[string]json.RawMessage) (any, error) {
+			on := getb(in, "on")
+			desc := "已关闭测试版推送（只检查正式版）"
+			if on {
+				desc = "已开启测试版推送（包含 Pre-release 测试版）"
+			}
+			err := d.applyEdit(applyOpts{metaOnly: true, desc: desc}, func(m map[string]any) error {
+				um, _ := m["update"].(map[string]any)
+				if um == nil {
+					um = map[string]any{}
+				}
+				um["beta"] = on
+				m["update"] = um
+				return nil
+			})
+			if err != nil {
+				return nil, err
+			}
+			if x, e := u(); e == nil {
+				ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
+				defer cancel()
+				_ = x.Check(ctx)
+				return x.Status(), nil
+			}
+			return nil, nil
 		},
 		"POST /update/revert": func(r *http.Request, in map[string]json.RawMessage) (any, error) {
 			x, err := u()
