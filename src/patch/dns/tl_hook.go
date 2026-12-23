@@ -5,13 +5,30 @@ package dns
 
 import mDNS "github.com/miekg/dns"
 
-var tlDNSHook func(*mDNS.Msg)
+var (
+	tlDNSHook      func(*mDNS.Msg)
+	tlDNSBlockHook func(string)
+)
 
 // SetTinyLaneDNSHook 由 tinylane run 在启动前设置。
 func SetTinyLaneDNSHook(f func(*mDNS.Msg)) { tlDNSHook = f }
 
-func tlCallDNSHook(response *mDNS.Msg) {
-	if h := tlDNSHook; h != nil && response != nil && len(response.Answer) > 0 {
-		h(response)
+// SetTinyLaneDNSBlockHook 记录本地 DNS 规则（如去广告 NXDOMAIN/REFUSED）拦下的域名。
+func SetTinyLaneDNSBlockHook(f func(string)) { tlDNSBlockHook = f }
+
+func tlCallDNSHook(response *mDNS.Msg, local bool) {
+	if response == nil {
+		return
+	}
+	if len(response.Answer) > 0 {
+		if h := tlDNSHook; h != nil {
+			h(response)
+		}
+		return
+	}
+	if local && (response.Rcode == mDNS.RcodeNameError || response.Rcode == mDNS.RcodeRefused) && len(response.Question) > 0 {
+		if h := tlDNSBlockHook; h != nil {
+			h(response.Question[0].Name)
+		}
 	}
 }

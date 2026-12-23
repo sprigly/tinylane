@@ -510,10 +510,12 @@ type pendingSub struct {
 }
 
 type SubManager struct {
-	d       *Daemon
-	mu      sync.Mutex
-	pending map[string]pendingSub
-	lastTry map[string]time.Time
+	d           *Daemon
+	mu          sync.Mutex
+	pending     map[string]pendingSub
+	lastTry     map[string]time.Time
+	lastQuotaAt time.Time
+	quotaBusy   bool
 }
 
 func newSubManager(d *Daemon) *SubManager {
@@ -855,7 +857,118 @@ func subDue(sub Sub, now time.Time) bool {
 	return err != nil || last.Before(boundary)
 }
 
+// fetchQuotaOnly：极轻量只拉取订阅的流量与到期头（优先 HEAD 零响应体，不支持时回落小 GET），不改节点不重载内核。
+func (s *SubManager) fetchQuotaOnly(sub Sub) (subInfo, bool) {
+	if strings.TrimSpace(sub.URL) == "" {
+		return subInfo{}, false
+	}
+	c := s.d.conf()
+	dns := c.DNS.CN[0]
+	ua := sub.UA
+	if ua == "" {
+		ua = "clash.meta"
+	}
+	tryReq := func(hc *http.Client, method string) (subInfo, int, error) {
+		req, err := http.NewRequest(method, sub.URL, nil)
+		if err != nil {
+			return subInfo{}, 0, err
+		}
+		req.Header.Set("User-Agent", ua)
+		resp, err := hc.Do(req)
+		if err != nil {
+			return subInfo{}, 0, err
+		}
+		defer resp.Body.Close()
+		si := parseSubUserinfo(resp.Header.Get("Subscription-Userinfo"))
+		if !si.Has && method == "GET" && resp.StatusCode == 200 {
+			b, _ := io.ReadAll(io.LimitReader(resp.Body, 256<<10))
+			if nodes, _, _, perr := parseSubscription(b); perr == nil && len(nodes) > 0 {
+				var names []string
+				for _, nd := range nodes {
+					names = append(names, nd.Name)
+				}
+				mergeSubInfoFromNodes(&si, names)
+			}
+		}
+		return si, resp.StatusCode, nil
+	}
+	runWithClient := func(hc *http.Client) (subInfo, bool) {
+		if si, code, err := tryReq(hc, "HEAD"); err == nil && si.Has {
+			return si, true
+		} else if err != nil && code == 0 {
+			return subInfo{}, false
+		}
+		if si, code, err := tryReq(hc, "GET"); err == nil && code == 200 && si.Has {
+			return si, true
+		}
+		return subInfo{}, false
+	}
+	dc := httpClientDirect(dns)
+	dc.Timeout = 12 * time.Second
+	if si, ok := runWithClient(dc); ok {
+		return si, true
+	}
+	if c.MixedListen != "" {
+		px, _ := url.Parse("http://" + c.MixedListen)
+		pc := &http.Client{Timeout: 15 * time.Second, Transport: &http.Transport{Proxy: http.ProxyURL(px), DisableKeepAlives: true}}
+		if si, ok := runWithClient(pc); ok {
+			return si, true
+		}
+	}
+	return subInfo{}, false
+}
+
+// RefreshQuotas：刷新所有订阅的已用流量/到期信息（纯元数据更新，不重载内核）。force=false 时 2 分钟内防抖。
+func (s *SubManager) RefreshQuotas(force bool) bool {
+	s.mu.Lock()
+	if s.quotaBusy || (!force && time.Since(s.lastQuotaAt) < 2*time.Minute) {
+		s.mu.Unlock()
+		return false
+	}
+	s.quotaBusy = true
+	s.mu.Unlock()
+	defer func() {
+		s.mu.Lock()
+		s.quotaBusy = false
+		s.lastQuotaAt = time.Now()
+		s.mu.Unlock()
+	}()
+	c := s.d.conf()
+	if len(c.Subs) == 0 {
+		return false
+	}
+	updates := map[string]subInfo{}
+	for _, sub := range c.Subs {
+		if si, ok := s.fetchQuotaOnly(sub); ok && si.Has {
+			if si.Up != sub.SubUp || si.Down != sub.SubDown || si.Total != sub.SubTotal || si.Expire != sub.SubExpire || si.Note != sub.SubNote {
+				updates[sub.Name] = si
+			}
+		}
+	}
+	if len(updates) == 0 {
+		return false
+	}
+	_ = s.d.applyEdit(applyOpts{metaOnly: true}, func(m map[string]any) error {
+		var subs []Sub
+		b, _ := json.Marshal(m["subscriptions"])
+		json.Unmarshal(b, &subs)
+		for i := range subs {
+			if si, ok := updates[subs[i].Name]; ok {
+				subs[i].SubUp = si.Up
+				subs[i].SubDown = si.Down
+				subs[i].SubTotal = si.Total
+				subs[i].SubExpire = si.Expire
+				subs[i].SubNote = si.Note
+			}
+		}
+		m["subscriptions"] = subs
+		return nil
+	})
+	return true
+}
+
 func (s *SubManager) scheduler() {
+	ticks := 0
 	for {
 		select {
 		case <-s.d.ctx.Done():
@@ -864,6 +977,11 @@ func (s *SubManager) scheduler() {
 		}
 		if !s.d.coreUp.Load() {
 			continue
+		}
+		ticks++
+		// 每 30 分钟后台静默刷新一次订阅流量头（零节点改动、不重载内核）
+		if ticks%3 == 0 {
+			s.RefreshQuotas(false)
 		}
 		c := s.d.conf()
 		for i, sub := range c.Subs {

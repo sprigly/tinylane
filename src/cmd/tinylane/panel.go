@@ -992,6 +992,16 @@ func (p *Panel) routes() map[string]handler {
 				return nil
 			})
 		},
+		"POST /sub/quota": func(r *http.Request, in map[string]json.RawMessage) (any, error) {
+			return map[string]any{"updated": d.subs.RefreshQuotas(getb(in, "force"))}, nil
+		},
+		"GET /dns/blocks": func(r *http.Request, _ map[string]json.RawMessage) (any, error) {
+			return rdnsBlocks(filepath.Join(d.workDir, rdnsSock)), nil
+		},
+		"POST /dns/blocks/clear": func(r *http.Request, _ map[string]json.RawMessage) (any, error) {
+			rdnsBlocksClear(filepath.Join(d.workDir, rdnsSock))
+			return map[string]any{"ok": true}, nil
+		},
 		"POST /sub/delete": func(r *http.Request, in map[string]json.RawMessage) (any, error) {
 			// M7：订阅连同它导入的节点一起删除，并从所有组移除（不留残留）；节点被规则/设备直接引用时拒绝
 			idx := geti(in, "index")
@@ -1243,6 +1253,9 @@ func (p *Panel) state() map[string]any {
 	p.stateM6(st)
 	if d.upd != nil {
 		st["update"] = d.upd.brief()
+	}
+	if b := rdnsBlocks(filepath.Join(d.workDir, rdnsSock)); b.Total > 0 {
+		st["dns_blocked"] = b.Total
 	}
 	return st
 }

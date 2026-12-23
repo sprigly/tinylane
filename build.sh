@@ -22,10 +22,10 @@ cp "$HERE"/src/cmd/tinylane/webui.html.gz "$SB/cmd/tinylane/"
 cp "$HERE"/src/include/registry.go "$HERE"/src/include/clashapi.go "$SB/include/"
 # include/ 只留精简注册表 + clash_api（和路由器上一直跑的构建一致；其余协议文件不编进来）
 find "$SB/include" -maxdepth 1 -name '*.go' ! -name registry.go ! -name clashapi.go ! -name clashapi_stub.go -delete
-# M6d：DNS 应答旁路钩子（内核直连域名反查）。只插一行调用，幂等
+# M6d：DNS 应答旁路钩子（内核直连域名反查 + DNS 广告拦截记录）。只插一行调用，幂等
 cp "$HERE"/src/patch/dns/tl_hook.go "$SB/dns/"
-grep -q 'tlCallDNSHook(response)' "$SB/dns/router.go" || sed -i 's/^func (r \*Router) recordReverseMapping(message \*mDNS.Msg, response \*mDNS.Msg, transport adapter.DNSTransport) {$/&\n\ttlCallDNSHook(response)/' "$SB/dns/router.go"
-grep -q 'tlCallDNSHook(response)' "$SB/dns/router.go" || { echo "patch dns/router.go 失败"; exit 1; }
+grep -q 'tlCallDNSHook(response, transport == nil)' "$SB/dns/router.go" || sed -i 's/^func (r \*Router) recordReverseMapping(message \*mDNS.Msg, response \*mDNS.Msg, transport adapter.DNSTransport) {$/&\n\ttlCallDNSHook(response, transport == nil)/' "$SB/dns/router.go"
+grep -q 'tlCallDNSHook(response, transport == nil)' "$SB/dns/router.go" || { echo "patch dns/router.go 失败"; exit 1; }
 # 私有构建参数（不进仓库）：TL_BUILTIN_BYPASS=远程运维链路网段，逗号分隔
 # 发布版（TL_RELEASE=1，CI 和沙盒复现构建都用）不带私有参数，保证任何人按同样方式都能编出逐字节相同的程序
 if [ -n "${TL_RELEASE:-}" ]; then TL_BUILTIN_BYPASS=; elif [ -f "$HERE/secret/build.env" ]; then . "$HERE/secret/build.env"; fi

@@ -257,3 +257,28 @@ func TestKernResolveNames(t *testing.T) {
 		t.Fatalf("%v", hosts)
 	}
 }
+
+func TestDNSBlockRingAndSocket(t *testing.T) {
+	dir := t.TempDir()
+	old, _ := os.Getwd()
+	os.Chdir(dir)
+	tb := startRdns()
+	os.Chdir(old)
+	sock := filepath.Join(dir, rdnsSock)
+
+	tb.onDNSBlock("AD.DoubleClick.Net.")
+	tb.onDNSBlock("tracker.example.com.")
+	tb.onDNSBlock("ad.doubleclick.net.")
+	snap := rdnsBlocks(sock)
+	if snap.Total != 3 || snap.Unique != 2 || len(snap.Items) != 2 {
+		t.Fatalf("unexpected snap: %+v", snap)
+	}
+	if snap.Items[0].Domain != "ad.doubleclick.net" || snap.Items[0].Count != 2 {
+		t.Fatalf("expected deduplicated newest first: %+v", snap.Items)
+	}
+	rdnsBlocksClear(sock)
+	snap2 := rdnsBlocks(sock)
+	if snap2.Total != 0 || len(snap2.Items) != 0 {
+		t.Fatalf("expected cleared snap: %+v", snap2)
+	}
+}

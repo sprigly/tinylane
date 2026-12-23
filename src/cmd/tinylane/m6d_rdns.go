@@ -5,6 +5,7 @@ package main
 
 import (
 	"bufio"
+	"encoding/json"
 	"net"
 	"os"
 	"strings"
@@ -16,11 +17,24 @@ import (
 )
 
 const (
-	rdnsSock  = "rdns.sock"
-	rdnsMax   = 4096
-	rdnsGrace = 120 // 秒：TTL 到了之后再留一会儿（设备自己也会缓存）
-	rdnsMinTT = 60
+	rdnsSock     = "rdns.sock"
+	rdnsMax      = 4096
+	rdnsGrace    = 120 // 秒：TTL 到了之后再留一会儿（设备自己也会缓存）
+	rdnsMinTT    = 60
+	dnsBlockCap  = 200 // 最多保留最近 200 个被 DNS 拦截的去重域名（约 12 KB 内存）
 )
+
+type dnsBlockEnt struct {
+	Domain string `json:"d"`
+	Last   int64  `json:"t"`
+	Count  int    `json:"n"`
+}
+
+type dnsBlockSnap struct {
+	Total  int64         `json:"total"`
+	Unique int           `json:"unique"`
+	Items  []dnsBlockEnt `json:"items"`
+}
 
 type rdnsEnt struct {
 	name string
@@ -34,6 +48,11 @@ type rdnsTable struct {
 	pos  int
 	cap  int
 	now  func() int64
+
+	// DNS 广告拦截统计（按北京时间自然日清零，固定上限 200 域名，~12 KB 内存）
+	bDay   string
+	bTotal int64
+	bList  []dnsBlockEnt
 }
 
 func newRdnsTable(n int) *rdnsTable {
@@ -106,6 +125,61 @@ func (t *rdnsTable) onDNS(msg *mDNS.Msg) {
 	}
 }
 
+func (t *rdnsTable) resetDayLocked(ts int64) {
+	day := time.Unix(ts, 0).In(cst).Format("2006-01-02")
+	if t.bDay != day {
+		t.bDay = day
+		t.bTotal = 0
+		t.bList = t.bList[:0]
+	}
+}
+
+func (t *rdnsTable) onDNSBlock(dom string) {
+	dom = strings.ToLower(strings.TrimSuffix(strings.TrimSpace(dom), "."))
+	if dom == "" || len(dom) > 253 {
+		return
+	}
+	ts := t.now()
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.resetDayLocked(ts)
+	t.bTotal++
+	for i := range t.bList {
+		if t.bList[i].Domain == dom {
+			e := t.bList[i]
+			e.Last = ts
+			e.Count++
+			copy(t.bList[1:i+1], t.bList[:i])
+			t.bList[0] = e
+			return
+		}
+	}
+	if len(t.bList) < dnsBlockCap {
+		t.bList = append(t.bList, dnsBlockEnt{})
+	}
+	copy(t.bList[1:], t.bList[:len(t.bList)-1])
+	t.bList[0] = dnsBlockEnt{Domain: dom, Last: ts, Count: 1}
+}
+
+func (t *rdnsTable) blockSnap() dnsBlockSnap {
+	ts := t.now()
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.resetDayLocked(ts)
+	cp := make([]dnsBlockEnt, len(t.bList))
+	copy(cp, t.bList)
+	return dnsBlockSnap{Total: t.bTotal, Unique: len(cp), Items: cp}
+}
+
+func (t *rdnsTable) clearBlocks() {
+	ts := t.now()
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.bDay = time.Unix(ts, 0).In(cst).Format("2006-01-02")
+	t.bTotal = 0
+	t.bList = t.bList[:0]
+}
+
 func (t *rdnsTable) serve(l net.Listener) {
 	for {
 		c, err := l.Accept()
@@ -123,6 +197,19 @@ func (t *rdnsTable) serve(l net.Listener) {
 				if ln == "" {
 					break
 				}
+				if ln == "!BLOCKS" {
+					b, _ := json.Marshal(t.blockSnap())
+					w.Write(b)
+					w.WriteByte('\n')
+					w.Flush()
+					return
+				}
+				if ln == "!BLOCKS_CLEAR" {
+					t.clearBlocks()
+					w.WriteString("OK\n")
+					w.Flush()
+					return
+				}
 				n++
 				if ip, ok := ip4([]byte(ln)); ok {
 					if name, ok := t.get(ip); ok {
@@ -139,6 +226,36 @@ func (t *rdnsTable) serve(l net.Listener) {
 	}
 }
 
+func rdnsBlocks(sock string) dnsBlockSnap {
+	snap := dnsBlockSnap{Items: []dnsBlockEnt{}}
+	c, err := net.DialTimeout("unix", sock, 600*time.Millisecond)
+	if err != nil {
+		return snap
+	}
+	defer c.Close()
+	c.SetDeadline(time.Now().Add(1500 * time.Millisecond))
+	c.Write([]byte("!BLOCKS\n"))
+	sc := bufio.NewScanner(c)
+	sc.Buffer(make([]byte, 4096), 256*1024)
+	if sc.Scan() {
+		json.Unmarshal(sc.Bytes(), &snap)
+	}
+	if snap.Items == nil {
+		snap.Items = []dnsBlockEnt{}
+	}
+	return snap
+}
+
+func rdnsBlocksClear(sock string) {
+	c, err := net.DialTimeout("unix", sock, 600*time.Millisecond)
+	if err != nil {
+		return
+	}
+	defer c.Close()
+	c.SetDeadline(time.Now().Add(1500 * time.Millisecond))
+	c.Write([]byte("!BLOCKS_CLEAR\n"))
+}
+
 // startRdns：在当前工作目录建 rdns.sock（0600）。失败只是没有域名，不影响内核。
 func startRdns() *rdnsTable {
 	t := newRdnsTable(rdnsMax)
@@ -149,6 +266,7 @@ func startRdns() *rdnsTable {
 	}
 	os.Chmod(rdnsSock, 0o600)
 	sbdns.SetTinyLaneDNSHook(t.onDNS)
+	sbdns.SetTinyLaneDNSBlockHook(t.onDNSBlock)
 	go t.serve(l)
 	return t
 }
