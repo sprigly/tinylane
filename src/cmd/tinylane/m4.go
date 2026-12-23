@@ -151,6 +151,7 @@ type History struct {
 func (d *Daemon) historyLoop(h *History) {
 	t := time.NewTicker(3 * time.Second)
 	defer t.Stop()
+	tickN := 0
 	for {
 		select {
 		case <-d.ctx.Done():
@@ -159,6 +160,10 @@ func (d *Daemon) historyLoop(h *History) {
 		}
 		if !d.coreUp.Load() {
 			continue
+		}
+		tickN++
+		if d.subs != nil && tickN%5 == 0 {
+			d.subs.PollLive()
 		}
 		var r struct {
 			Connections []struct {

@@ -266,19 +266,112 @@ func TestDNSBlockRingAndSocket(t *testing.T) {
 	os.Chdir(old)
 	sock := filepath.Join(dir, rdnsSock)
 
-	tb.onDNSBlock("AD.DoubleClick.Net.")
-	tb.onDNSBlock("tracker.example.com.")
-	tb.onDNSBlock("ad.doubleclick.net.")
+	tb.onDNSBlock("AD.DoubleClick.Net.", "192.168.1.101")
+	tb.onDNSBlock("tracker.example.com.", "192.168.1.102")
+	tb.onDNSBlock("ad.doubleclick.net.", "192.168.1.101")
+	tb.onDNSBlock("ad.doubleclick.net.", "192.168.1.102")
 	snap := rdnsBlocks(sock)
-	if snap.Total != 3 || snap.Unique != 2 || len(snap.Items) != 2 {
+	if snap.Total != 4 || snap.Unique != 2 || len(snap.Items) != 3 {
 		t.Fatalf("unexpected snap: %+v", snap)
 	}
-	if snap.Items[0].Domain != "ad.doubleclick.net" || snap.Items[0].Count != 2 {
-		t.Fatalf("expected deduplicated newest first: %+v", snap.Items)
+	if snap.ByIP["192.168.1.101"] != 2 || snap.ByIP["192.168.1.102"] != 2 {
+		t.Fatalf("unexpected by_ip: %+v", snap.ByIP)
+	}
+	if snap.Items[0].Domain != "ad.doubleclick.net" || snap.Items[0].Src != "192.168.1.102" || snap.Items[0].Count != 1 {
+		t.Fatalf("expected newest (domain, src) first: %+v", snap.Items)
 	}
 	rdnsBlocksClear(sock)
 	snap2 := rdnsBlocks(sock)
-	if snap2.Total != 0 || len(snap2.Items) != 0 {
+	if snap2.Total != 0 || len(snap2.Items) != 0 || len(snap2.ByIP) != 0 {
 		t.Fatalf("expected cleared snap: %+v", snap2)
+	}
+}
+
+func TestOutTrafficSnapAndSubLiveCalibration(t *testing.T) {
+	dir := t.TempDir()
+	old, _ := os.Getwd()
+	os.Chdir(dir)
+	tb := startRdns()
+	os.Chdir(old)
+	sock := filepath.Join(dir, rdnsSock)
+
+	// 空表合法返回 non-nil
+	if m := rdnsOutTraffic(sock); m == nil || len(m) != 0 {
+		t.Fatalf("expected non-nil empty map, got %#v", m)
+	}
+	// 无效 socket 返回 nil
+	if m := rdnsOutTraffic(filepath.Join(dir, "missing.sock")); m != nil {
+		t.Fatalf("expected nil on missing sock, got %#v", m)
+	}
+
+	tb.addClosedOut("香港-01", 1000, 9000)
+	tb.addClosedOut("美国-02", 500, 1500)
+	tb.addClosedOut("手动节点", 200, 800)
+	m := rdnsOutTraffic(sock)
+	if m["香港-01"] != [2]int64{1000, 9000} || m["美国-02"] != [2]int64{500, 1500} {
+		t.Fatalf("unexpected out traffic: %+v", m)
+	}
+
+	// 测试 SubManager 实时增量累加 + 内核重启不倒退 + 机场校准归零
+	d := &Daemon{}
+	cfg := &Config{
+		Subs: []Sub{{Name: "主订阅"}, {Name: "备用机场"}},
+		Nodes: []Node{
+			{Name: "香港-01", Source: "sub:主订阅"},
+			{Name: "日本-01", Source: "clash"}, // 首个订阅接管 clash 来源
+			{Name: "美国-02", Source: "sub:备用机场"},
+			{Name: "手动节点", Source: "manual"},
+		},
+	}
+	d.cfg.Store(cfg)
+	sm := newSubManager(d)
+	cur := map[string][2]int64{
+		"香港-01": {1000, 9000},
+		"日本-01": {200, 800},
+		"美国-02": {500, 1500},
+		"手动节点":  {999, 999},
+	}
+	sm.outFn = func() map[string][2]int64 {
+		cp := make(map[string][2]int64, len(cur))
+		for k, v := range cur {
+			cp[k] = v
+		}
+		return cp
+	}
+
+	s1 := sm.LiveSnapshot()
+	if s1["主订阅"] != (subLive{Up: 1200, Down: 9800}) {
+		t.Fatalf("sub1 first snap wrong: %+v", s1)
+	}
+	if s1["备用机场"] != (subLive{Up: 500, Down: 1500}) {
+		t.Fatalf("sub2 first snap wrong: %+v", s1)
+	}
+
+	// 模拟内核重启：计数归零后产生新流量，delta 应继续单调累加而非倒退
+	sm.liveAt = time.Time{}
+	cur = map[string][2]int64{
+		"香港-01": {300, 700},
+	}
+	s2 := sm.LiveSnapshot()
+	if s2["主订阅"] != (subLive{Up: 1500, Down: 10500}) {
+		t.Fatalf("after core restart delta wrong: %+v", s2)
+	}
+
+	// 模拟机场流量头更新后校准主订阅（不影响备用机场）
+	sm.Calibrate("主订阅")
+	s3 := sm.LiveSnapshot()
+	if _, ok := s3["主订阅"]; ok {
+		t.Fatalf("expected calibrated sub cleared: %+v", s3)
+	}
+	if s3["备用机场"] != (subLive{Up: 500, Down: 1500}) {
+		t.Fatalf("sub2 should stay intact: %+v", s3)
+	}
+
+	// 校准后再产生新流量，仅累加校准之后的增量
+	sm.liveAt = time.Time{}
+	cur["香港-01"] = [2]int64{450, 1200}
+	s4 := sm.LiveSnapshot()
+	if s4["主订阅"] != (subLive{Up: 150, Down: 500}) {
+		t.Fatalf("post-calibration delta wrong: %+v", s4)
 	}
 }

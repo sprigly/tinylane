@@ -1059,6 +1059,9 @@ func (p *Panel) routes() map[string]handler {
 			if err != nil {
 				return nil, err
 			}
+			if d.subs != nil {
+				d.subs.DropLive(sn)
+			}
 			return map[string]int{"nodes_removed": cnt}, nil
 		},
 		"POST /sub/preview": func(r *http.Request, in map[string]json.RawMessage) (any, error) {
@@ -1257,12 +1260,19 @@ func (p *Panel) state() map[string]any {
 	if b := rdnsBlocks(filepath.Join(d.workDir, rdnsSock)); b.Total > 0 {
 		st["dns_blocked"] = b.Total
 	}
+	if d.subs != nil {
+		st["sub_live"] = d.subs.LiveSnapshot()
+	}
 	return st
 }
 
 func (p *Panel) live() map[string]any {
 	pts, ok := p.d.traffic.snapshot()
-	return map[string]any{"traffic": pts, "fresh": ok, "fallback": p.d.fallback.Load(), "core_up": p.d.coreUp.Load(), "enabled": p.d.conf().Enabled}
+	res := map[string]any{"traffic": pts, "fresh": ok, "fallback": p.d.fallback.Load(), "core_up": p.d.coreUp.Load(), "enabled": p.d.conf().Enabled}
+	if p.d.subs != nil {
+		res["sub_live"] = p.d.subs.LiveSnapshot()
+	}
+	return res
 }
 
 type connView struct {
@@ -1310,10 +1320,11 @@ type devView struct {
 	State      string `json:"state"`
 	LastActive int64  `json:"last_active,omitempty"`
 	// M6：nft 按设备计数（含国内直连绕过 sing-box 的流量）
-	TodayUp   int64 `json:"today_up"`
-	TodayDown int64 `json:"today_down"`
-	NUpR      int64 `json:"nft_up_rate"`
-	NDownR    int64 `json:"nft_down_rate"`
+	TodayUp    int64 `json:"today_up"`
+	TodayDown  int64 `json:"today_down"`
+	NUpR       int64 `json:"nft_up_rate"`
+	NDownR     int64 `json:"nft_down_rate"`
+	DNSBlocked int64 `json:"dns_blocked,omitempty"`
 }
 
 func (p *Panel) conns() (any, error) {
@@ -1577,9 +1588,13 @@ func (p *Panel) devices(cl []devConn, rate map[string][2]int64) []devView {
 			out = append(out, devView{MAC: m, Black: true, Name: c.DeviceNames[m], Mode: "follow", State: "offline"})
 		}
 	}
+	blkByIP := rdnsBlocks(filepath.Join(p.d.workDir, rdnsSock)).ByIP
 	for i := range out {
 		t, rt := p.d.acct.lookup(out[i].MAC, out[i].IP)
 		out[i].TodayUp, out[i].TodayDown, out[i].NUpR, out[i].NDownR = t[0], t[1], rt[0], rt[1]
+		if out[i].IP != "" && blkByIP != nil {
+			out[i].DNSBlocked = blkByIP[out[i].IP]
+		}
 	}
 	sort.Slice(out, func(i, j int) bool {
 		ri, rj := stateRank(out[i].State), stateRank(out[j].State)

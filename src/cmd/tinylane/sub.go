@@ -12,6 +12,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"path/filepath"
 	"reflect"
 	"regexp"
 	"strconv"
@@ -509,6 +510,11 @@ type pendingSub struct {
 	at    time.Time
 }
 
+type subLive struct {
+	Up   int64 `json:"up"`
+	Down int64 `json:"down"`
+}
+
 type SubManager struct {
 	d           *Daemon
 	mu          sync.Mutex
@@ -516,10 +522,132 @@ type SubManager struct {
 	lastTry     map[string]time.Time
 	lastQuotaAt time.Time
 	quotaBusy   bool
+
+	// 订阅本地实时增量统计（内核按节点累计字节 → 按订阅归属实时累加，机场流量头变化后自动校准归零）
+	liveMu    sync.Mutex
+	outFn     func() map[string][2]int64
+	lastOut   map[string][2]int64
+	liveDelta map[string][2]int64
+	liveAt    time.Time
 }
 
 func newSubManager(d *Daemon) *SubManager {
-	return &SubManager{d: d, pending: map[string]pendingSub{}, lastTry: map[string]time.Time{}}
+	s := &SubManager{
+		d:         d,
+		pending:   map[string]pendingSub{},
+		lastTry:   map[string]time.Time{},
+		lastOut:   map[string][2]int64{},
+		liveDelta: map[string][2]int64{},
+	}
+	if d != nil {
+		s.outFn = func() map[string][2]int64 {
+			return rdnsOutTraffic(filepath.Join(d.workDir, rdnsSock))
+		}
+	}
+	return s
+}
+
+func nodeSubMap(c *Config) map[string]string {
+	out := map[string]string{}
+	if c == nil || len(c.Subs) == 0 {
+		return out
+	}
+	first := c.Subs[0].Name
+	valid := make(map[string]bool, len(c.Subs))
+	for _, sb := range c.Subs {
+		valid[sb.Name] = true
+	}
+	for _, n := range c.Nodes {
+		if strings.HasPrefix(n.Source, "sub:") {
+			sn := strings.TrimPrefix(n.Source, "sub:")
+			if valid[sn] {
+				out[n.Name] = sn
+			}
+		} else if n.Source == "clash" && first != "" {
+			out[n.Name] = first
+		}
+	}
+	return out
+}
+
+func (s *SubManager) pollLiveLocked(force bool) {
+	if s.outFn == nil {
+		return
+	}
+	if !force && !s.liveAt.IsZero() && time.Since(s.liveAt) < 1500*time.Millisecond {
+		return
+	}
+	cur := s.outFn()
+	if cur == nil {
+		return
+	}
+	var c *Config
+	if s.d != nil {
+		c = s.d.conf()
+	}
+	ns := nodeSubMap(c)
+	for tag, v := range cur {
+		prev, had := s.lastOut[tag]
+		var du, dd int64
+		if had {
+			if v[0] >= prev[0] {
+				du = v[0] - prev[0]
+			} else {
+				du = v[0] // 内核重启计数归零，直接取新值
+			}
+			if v[1] >= prev[1] {
+				dd = v[1] - prev[1]
+			} else {
+				dd = v[1]
+			}
+		} else {
+			du, dd = v[0], v[1]
+		}
+		if du > 0 || dd > 0 {
+			if sn := ns[tag]; sn != "" {
+				d0 := s.liveDelta[sn]
+				s.liveDelta[sn] = [2]int64{d0[0] + du, d0[1] + dd}
+			}
+		}
+	}
+	s.lastOut = cur
+	s.liveAt = time.Now()
+}
+
+func (s *SubManager) PollLive() {
+	s.liveMu.Lock()
+	s.pollLiveLocked(false)
+	s.liveMu.Unlock()
+}
+
+func (s *SubManager) LiveSnapshot() map[string]subLive {
+	s.liveMu.Lock()
+	s.pollLiveLocked(false)
+	out := make(map[string]subLive, len(s.liveDelta))
+	for k, v := range s.liveDelta {
+		if v[0] > 0 || v[1] > 0 {
+			out[k] = subLive{Up: v[0], Down: v[1]}
+		}
+	}
+	s.liveMu.Unlock()
+	return out
+}
+
+// Calibrate：机场返回了更新后的已用流量后，先把截至此刻的本地字节纳入基线，再把该订阅未校准增量归零。
+func (s *SubManager) Calibrate(subName string) {
+	if subName == "" {
+		return
+	}
+	s.liveMu.Lock()
+	s.pollLiveLocked(true)
+	delete(s.liveDelta, subName)
+	s.liveMu.Unlock()
+}
+
+func (s *SubManager) DropLive(subName string) {
+	s.liveMu.Lock()
+	delete(s.liveDelta, subName)
+	s.liveMu.Unlock()
 }
 
 func subOwner(idx int, name string) func(Node) bool {
@@ -628,7 +756,7 @@ func (s *SubManager) Preview(idx int) (*SubDiff, error) {
 		ic := info
 		diff.Info = &ic
 		// 即使节点无变化未点「应用」，也立即把最新流量/到期信息落盘（纯元数据不重载内核）
-		s.d.applyEdit(applyOpts{metaOnly: true}, func(m map[string]any) error {
+		if err := s.d.applyEdit(applyOpts{metaOnly: true}, func(m map[string]any) error {
 			var subs []Sub
 			b, _ := json.Marshal(m["subscriptions"])
 			json.Unmarshal(b, &subs)
@@ -643,7 +771,9 @@ func (s *SubManager) Preview(idx int) (*SubDiff, error) {
 			}
 			m["subscriptions"] = subs
 			return nil
-		})
+		}); err == nil && (info.Up != sub.SubUp || info.Down != sub.SubDown) {
+			s.Calibrate(sub.Name)
+		}
 	}
 	_ = merged
 	s.mu.Lock()
@@ -813,6 +943,9 @@ func (s *SubManager) Apply(idx int, auto bool) (*SubDiff, error) {
 	if err != nil {
 		return nil, err
 	}
+	if p.info.Has && (p.info.Up != sub.SubUp || p.info.Down != sub.SubDown) {
+		s.Calibrate(sub.Name)
+	}
 	s.mu.Lock()
 	delete(s.pending, sub.Name)
 	s.mu.Unlock()
@@ -938,17 +1071,21 @@ func (s *SubManager) RefreshQuotas(force bool) bool {
 		return false
 	}
 	updates := map[string]subInfo{}
+	var calibrated []string
 	for _, sub := range c.Subs {
 		if si, ok := s.fetchQuotaOnly(sub); ok && si.Has {
 			if si.Up != sub.SubUp || si.Down != sub.SubDown || si.Total != sub.SubTotal || si.Expire != sub.SubExpire || si.Note != sub.SubNote {
 				updates[sub.Name] = si
+				if si.Up != sub.SubUp || si.Down != sub.SubDown {
+					calibrated = append(calibrated, sub.Name)
+				}
 			}
 		}
 	}
 	if len(updates) == 0 {
 		return false
 	}
-	_ = s.d.applyEdit(applyOpts{metaOnly: true}, func(m map[string]any) error {
+	err := s.d.applyEdit(applyOpts{metaOnly: true}, func(m map[string]any) error {
 		var subs []Sub
 		b, _ := json.Marshal(m["subscriptions"])
 		json.Unmarshal(b, &subs)
@@ -964,7 +1101,12 @@ func (s *SubManager) RefreshQuotas(force bool) bool {
 		m["subscriptions"] = subs
 		return nil
 	})
-	return true
+	if err == nil {
+		for _, nm := range calibrated {
+			s.Calibrate(nm)
+		}
+	}
+	return err == nil
 }
 
 func (s *SubManager) scheduler() {

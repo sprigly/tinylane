@@ -23,15 +23,20 @@ route_down() {
 }
 
 dns_on() {
-	# dnsmasq 继续做局域网 DNS（DHCP/.lan/防重绑定），上游改成 sing-box 的 dns 入站
+	# dnsmasq 继续做局域网 DNS（DHCP/.lan/防重绑定），上游改成 sing-box 的 dns 入站；
+	# addsubnet=32 让内核知道单设备来源 IP（用于按设备统计广告拦截），nonegcache=1 避免其他设备被负缓存吞掉统计
 	local want="127.0.0.1#${DNS_PORT:-1053}"
-	[ "$(uci -q get dhcp.@dnsmasq[0].server)" = "$want" ] && return 0
+	if [ "$(uci -q get dhcp.@dnsmasq[0].server)" = "$want" ] && [ "$(uci -q get dhcp.@dnsmasq[0].addsubnet)" = "32" ] && [ "$(uci -q get dhcp.@dnsmasq[0].nonegcache)" = "1" ]; then
+		return 0
+	fi
 	uci -q delete dhcp.@dnsmasq[0].server
 	uci add_list dhcp.@dnsmasq[0].server="$want"
 	uci set dhcp.@dnsmasq[0].noresolv='1'
+	uci set dhcp.@dnsmasq[0].addsubnet='32'
+	uci set dhcp.@dnsmasq[0].nonegcache='1'
 	uci commit dhcp
 	/etc/init.d/dnsmasq restart >/dev/null 2>&1
-	log "dnsmasq 上游 → $want"
+	log "dnsmasq 上游 → $want（已开启单设备来源识别）"
 }
 
 dns_off() {
@@ -43,6 +48,8 @@ dns_off() {
 	uci -q delete dhcp.@dnsmasq[0].server
 	for s in $fb; do uci add_list dhcp.@dnsmasq[0].server="$s"; done
 	uci set dhcp.@dnsmasq[0].noresolv='1'
+	uci -q delete dhcp.@dnsmasq[0].addsubnet
+	uci set dhcp.@dnsmasq[0].nonegcache='0'
 	uci commit dhcp
 	/etc/init.d/dnsmasq restart >/dev/null 2>&1
 	log "dnsmasq 上游 → $fb"

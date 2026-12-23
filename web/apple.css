@@ -60,12 +60,14 @@ header.scrolled .ntitle{opacity:1;transform:translate(-50%,0)}
 .pill.off{background:var(--fill);color:var(--mut)}
 header .pill{display:none}
 .spd{font-size:11px;color:var(--mut);text-align:right;line-height:1.25;white-space:nowrap;min-width:0;transition:opacity .2s}
-#thm{width:32px;height:32px;border-radius:50%;background:var(--fill);color:var(--tx);display:grid;place-items:center;padding:0}
-#thm:hover{background:var(--fill2)}
+#lng,#thm{width:32px;height:32px;border-radius:50%;background:var(--fill);color:var(--tx);display:grid;place-items:center;padding:0;flex-shrink:0}
+#lng:hover,#thm:hover{background:var(--fill2)}
+#lng{font-size:11.5px;font-weight:700;letter-spacing:-.25px;line-height:1}
+#lng.zh{font-size:13px;font-weight:600;letter-spacing:0}
 #thm svg{width:16px;height:16px}
 header .sw{transform:scale(.82);transform-origin:right center}
-header .spd,header #thm,header .sw{flex-shrink:0}
-@media (max-width:389px){header .logo{gap:6px}header .logo i{width:24px;height:24px;background-size:24px 24px}header .logo-t b{font-size:15px}header .logo .lver{font-size:10px}}
+header .spd,header #lng,header #thm,header .sw{flex-shrink:0}
+@media (max-width:389px){header{gap:6px}header .logo{gap:6px}header .logo i{width:24px;height:24px;background-size:24px 24px}header .logo-t b{font-size:15px}header .logo .lver{font-size:10px}}
 
 /* ---- 标题、眉标与切页动效 ---- */
 .eyebrow{display:inline-flex;align-items:center;gap:6px;padding:4px 10px;border-radius:99px;background:var(--surf);border:1px solid var(--bd);font-size:11.5px;font-weight:500;color:var(--mut);margin:4px 0 6px;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -79,10 +81,15 @@ h3{font-size:15.5px;font-weight:600;letter-spacing:-.25px;margin:0 0 10px;displa
 #view.tab-in{animation:tabIn .2s var(--spring)}
 @keyframes tabIn{from{opacity:0;transform:translateY(5px)}}
 
-/* ---- Looma 风格统计胶囊条 & 暖色提示条 ---- */
-.stat-pills{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:14px}
-.sp-pill{display:inline-flex;align-items:center;gap:6px;padding:7px 12px;border-radius:99px;background:var(--card);border:1px solid var(--bd);box-shadow:0 1px 2px rgba(28,25,23,.025);font-size:12.5px;font-weight:500;color:var(--tx);white-space:nowrap}
-.sp-pill svg{width:14px;height:14px;flex:none}
+/* ---- 单行空气感统计胶囊条 & 暖色提示条 ---- */
+.stat-pills{display:flex;flex-wrap:nowrap;gap:7px;margin-bottom:14px;overflow-x:auto;scrollbar-width:none}
+.stat-pills::-webkit-scrollbar{display:none}
+.stat-pills.c4{gap:6px}
+.sp-pill{display:inline-flex;align-items:center;gap:5px;padding:7px 11px;border-radius:99px;background:var(--card);border:1px solid var(--bd);box-shadow:0 1px 2px rgba(28,25,23,.025);font-size:12.5px;font-weight:500;color:var(--tx);white-space:nowrap;flex:none}
+.stat-pills.c4 .sp-pill{padding:6px 9px;font-size:12px;gap:4px}
+:root[lang=en] .stat-pills.c4{gap:5px}
+:root[lang=en] .stat-pills.c4 .sp-pill{padding:5.5px 7px;font-size:11.5px;gap:3.5px}
+.sp-pill svg{width:13.5px;height:13.5px;flex:none}
 .sp-pill b{font-weight:700;font-variant-numeric:tabular-nums}
 .sp-pill.dl:hover{border-color:color-mix(in srgb,var(--acc) 35%,var(--bd))}
 .sp-pill.dl:active{transform:scale(.97)}
@@ -111,14 +118,17 @@ h3{font-size:15.5px;font-weight:600;letter-spacing:-.25px;margin:0 0 10px;displa
 .rule-acts .btn.ib{width:30px;height:30px;padding:0;display:grid;place-items:center}
 .rule-acts .btn.ib svg{width:15px;height:15px}
 /* 订阅流量配额条、规则集预设与诊断/解锁结果 */
-.qbar-w{margin-top:10px;padding-top:10px;border-top:.5px solid var(--line)}
+.qbar-w{padding:11px 0;border-bottom:.5px solid var(--line)}
 .qbar-h{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:12px;margin-bottom:6px}
 .qbar{height:6px;border-radius:99px;background:var(--surf);overflow:hidden}
-.qbar i{display:block;height:100%;border-radius:99px;background:var(--acc);transition:width .3s var(--spring)}
+.qbar i{display:block;height:100%;border-radius:99px;background:var(--acc);transition:width .4s var(--spring)}
 .qbar i.warn{background:var(--warn)}.qbar i.bad{background:var(--bad)}
 .qbar i.unl{width:100%;background:linear-gradient(90deg,var(--ok),var(--acc));opacity:.72}
-.presets{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:12px}
-.presets .chip{font-size:12px;padding:5px 10px;min-height:30px}
+.qbar-live{display:flex;align-items:center;gap:6px;margin-top:6px;font-size:11.5px;color:var(--fg2)}
+.qbar-live .dot{width:6px;height:6px;flex:none}
+.p-seg{width:100%}.p-seg button{padding:5px 4px;min-height:30px;font-size:12px}
+.presets{display:flex;flex-wrap:wrap;gap:6px}
+.presets .chip{font-size:12px;padding:4px 10px;min-height:28px}
 .nd-hd{display:flex;align-items:center;justify-content:space-between;gap:10px;margin:2px 0 12px}
 .nd-hd h2{margin:0}
 .nd-hd .seg{flex:none;padding:2px;border-radius:10px}
@@ -324,9 +334,11 @@ input[type=file]{padding:8px 10px;font-size:13.5px}
 .t-blk{color:var(--bad);background:color-mix(in srgb,var(--bad) 10%,transparent)}
 .t-warn{color:var(--warn);background:color-mix(in srgb,var(--warn) 12%,transparent)}
 .inuse{display:inline-flex;align-items:center;font-size:10.5px;font-weight:600;line-height:1.4;padding:1px 7px;margin-left:6px;border-radius:99px;background:color-mix(in srgb,var(--ok) 14%,transparent);color:var(--ok);flex:none}
-.flt{display:flex;gap:8px;overflow-x:auto;padding-bottom:2px;margin-bottom:14px;align-items:center}
-.flt select,.flt input{width:auto;min-width:110px;min-height:34px;padding:5px 12px;font-size:16px;border-radius:99px}
-#hd{max-width:136px;padding-right:26px}
+.flt{display:flex;gap:6px;overflow-x:auto;scrollbar-width:none;padding-bottom:2px;margin-bottom:14px;align-items:center}
+.flt::-webkit-scrollbar{display:none}
+.flt select,.flt input{width:auto;min-width:72px;min-height:34px;padding:5px 11px;font-size:16px;border-radius:99px}
+.flt input{flex:1}
+#hd,#bd{max-width:118px;padding-right:24px;text-overflow:ellipsis;flex:none}
 .chip{background:var(--card);border:1px solid var(--bd);color:var(--mut);border-radius:99px;font-size:13px;font-weight:500;padding:6px 13px;min-height:34px;white-space:nowrap}
 .chip.on{background:var(--tx);border-color:var(--tx);color:var(--bg);font-weight:600}
 .tgt{display:flex;flex-wrap:wrap;gap:6px}.tgt .chip{font-size:13px;padding:6px 12px}
@@ -512,9 +524,12 @@ footer{text-align:center;font-size:12px;color:var(--mut3);margin-top:24px}
  header .pill{display:inline-flex;order:2}
  header .sp{order:1}
  header .spd{order:3;margin-left:6px}
- header #thm{order:4}
- header .sw{order:5}
+ header #lng{order:4}
+ header #thm{order:5}
+ header .sw{order:6}
  .hero-grid{grid-template-columns:minmax(0,1.3fr) minmax(0,1fr);gap:24px;align-items:center}
+ .stat-pills,.stat-pills.c4{gap:8px}
+ .stat-pills.c4 .sp-pill{padding:7px 12px;font-size:12.5px;gap:6px}
  .hero-right{padding-left:22px;border-left:.5px solid var(--line)}
  .cols{grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:16px}
  .tabs-bar.lg-tabs{gap:22px;justify-content:flex-start}

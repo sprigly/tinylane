@@ -22,6 +22,7 @@ jobs:
 
       - name: 前端语法与打包检查
         run: |
+          node --check web/i18n.js
           node --check web/app.js
           node --check web/app.m6.js
           python3 web/assemble.py

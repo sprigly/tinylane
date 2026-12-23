@@ -376,12 +376,14 @@ func (c *Config) applyDefaults() {
 		c.RuleSets.GeositeCN = []string{
 			"https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-cn.srs",
 			"https://testingcf.jsdelivr.net/gh/SagerNet/sing-geosite@rule-set/geosite-cn.srs",
+			"https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/cn.srs",
 		}
 	}
 	if len(c.RuleSets.GeoipCN) == 0 {
 		c.RuleSets.GeoipCN = []string{
 			"https://raw.githubusercontent.com/SagerNet/sing-geoip/rule-set/geoip-cn.srs",
 			"https://testingcf.jsdelivr.net/gh/SagerNet/sing-geoip@rule-set/geoip-cn.srs",
+			"https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geoip/cn.srs",
 		}
 	}
 	defi(&c.RuleSets.UpdateDays, 7)

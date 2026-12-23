@@ -7,18 +7,37 @@ function rsCard(){const st=S.st,rs=st.rulesets||{},list=st.rule_sets||[];
 ${list.map((r,i)=>`<div class="set rsrow ${r.disabled?'off-c':''}" data-k="rs${esc(r.name)}"><div><div class="row" style="gap:6px;flex-wrap:wrap"><b>${esc(r.name)}</b>${outTag(r.outbound)}${r.loaded?'':'<span class="tag t-blk">未加载</span>'}</div><div class="mut sm2" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(r.url)}</div><div class="mut sm2">${r.format=='source'?'JSON 源格式':'.srs 二进制'} · ${r.count?r.count+' 条':'—'}${r.has_ip?' · 含 IP 段':''} · ${UPD[r.update]||r.update} · 上次 ${esc(r.updated||'从未')}</div>${r.last_error?`<div class="sm2" style="color:var(--bad)">✗ ${esc(r.last_error)}</div>`:''}</div><div class="rowbtns trail"><button class="btn" data-rsu="${i}">更新</button><button class="btn" data-rse="${i}">编辑</button></div></div>`).join('')}</div>
 <p class="mut sm2" style="margin-top:8px">自定义规则集排在「自定义规则」之后、国内直连之前；固定规则永远最先匹配。凌晨 04:00–06:00 按计划更新。</p>
 <div class="btns"><button class="btn" data-a="rsupd">更新内置规则集</button></div></div>`}
+const RS_MCX='https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/';
 const RS_PRESETS=[
- {k:'ad_lite',lbl:'去广告 · 轻量',name:'全屋去广告（秋风）',url:'https://raw.githubusercontent.com/TG-Twilight/AWAvenue-Ads-Rule/main/Filters/AWAvenue-Ads-Rule-Singbox.json',fmt:'source',out:'block',tip:'约 32 KB，高频中文/App 广告拦截，极省内存（推荐 128 MB 路由）'},
- {k:'ad_full',lbl:'去广告 · 增强',name:'全屋去广告（全量）',url:'https://raw.githubusercontent.com/lyc8503/sing-box-rules/rule-set-geosite/geosite-category-ads-all.srs',fmt:'binary',out:'block',tip:'约 2 MB .srs 二进制，拦截更全（约增 4–5 MB 内核内存），DNS 层直接拦'},
- {k:'ai',lbl:'AI 服务',name:'AI 服务（OpenAI）',url:'https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/openai.srs',fmt:'binary',out:'_alt',tip:'约 1 KB .srs，匹配 ChatGPT / OpenAI 相关域名'},
- {k:'nf',lbl:'流媒体',name:'Netflix 流媒体',url:'https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/netflix.srs',fmt:'binary',out:'_alt',tip:'约 1 KB .srs，匹配 Netflix 剧集与 CDN 域名'},
- {k:'tg',lbl:'Telegram',name:'Telegram',url:'https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/telegram.srs',fmt:'binary',out:'_main',tip:'约 1 KB .srs，匹配 Telegram 官方域名'},
- {k:'ap',lbl:'Apple 服务',name:'Apple 服务',url:'https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/apple.srs',fmt:'binary',out:'direct',tip:'约 15 KB .srs，可将 Apple 商店/更新分流直连或走指定组'}
+ {g:'去广告',lbl:'秋风轻量',name:'全屋去广告（秋风）',url:'https://raw.githubusercontent.com/TG-Twilight/AWAvenue-Ads-Rule/main/Filters/AWAvenue-Ads-Rule-Singbox.json',fmt:'source',out:'block',upd:'daily',tip:'约 31 KB（秋风规则，活跃维护），高频中文/App 广告拦截，极省内存（推荐 128 MB 路由）'},
+ {g:'去广告',lbl:'精简 62KB',name:'全屋去广告（精简）',url:'https://raw.githubusercontent.com/217heidai/adblockfilters/main/rules/adblocksingboxlite.srs',fmt:'binary',out:'block',upd:'daily',tip:'约 62 KB .srs（adblockfilters 精简版，每日构建），覆盖广且内存占用极低'},
+ {g:'去广告',lbl:'全量 2MB',name:'全屋去广告（全量）',url:'https://raw.githubusercontent.com/217heidai/adblockfilters/main/rules/adblocksingbox.srs',fmt:'binary',out:'block',upd:'daily',tip:'约 2 MB .srs（adblockfilters 全量版，每日构建），拦截最全（约增 4–5 MB 内存）'},
+ {g:'去广告',lbl:'AdRules',name:'全屋去广告（AdRules）',url:'https://raw.githubusercontent.com/Cats-Team/AdRules/main/adrules-singbox.srs',fmt:'binary',out:'block',upd:'daily',tip:'约 1.9 MB .srs（Cats-Team AdRules，每日构建），中文社区高口碑全量广告拦截'},
+ {g:'AI 与开发',lbl:'AI 全家桶',name:'AI 服务（全量）',url:RS_MCX+'category-ai-!cn.srs',fmt:'binary',out:'_alt',upd:'weekly',tip:'约 2.4 KB .srs，涵盖 ChatGPT / Claude / Gemini / Perplexity / Copilot 等海外 AI'},
+ {g:'AI 与开发',lbl:'OpenAI',name:'OpenAI / ChatGPT',url:RS_MCX+'openai.srs',fmt:'binary',out:'_alt',upd:'weekly',tip:'约 0.5 KB .srs，匹配 ChatGPT / OpenAI 相关域名'},
+ {g:'AI 与开发',lbl:'Claude',name:'Claude / Anthropic',url:RS_MCX+'anthropic.srs',fmt:'binary',out:'_alt',upd:'weekly',tip:'约 0.3 KB .srs，匹配 Claude / Anthropic 官方域名'},
+ {g:'AI 与开发',lbl:'Gemini',name:'Google Gemini',url:RS_MCX+'google-gemini.srs',fmt:'binary',out:'_alt',upd:'weekly',tip:'约 0.6 KB .srs，匹配 Google Gemini / AI Studio 域名'},
+ {g:'AI 与开发',lbl:'GitHub',name:'GitHub',url:RS_MCX+'github.srs',fmt:'binary',out:'_main',upd:'weekly',tip:'约 0.8 KB .srs，匹配 GitHub 代码与 Releases 下载域名'},
+ {g:'流媒体影音',lbl:'YouTube',name:'YouTube',url:RS_MCX+'youtube.srs',fmt:'binary',out:'_main',upd:'weekly',tip:'约 1.2 KB .srs，匹配 YouTube 视频与 CDN 域名'},
+ {g:'流媒体影音',lbl:'Netflix',name:'Netflix',url:RS_MCX+'netflix.srs',fmt:'binary',out:'_alt',upd:'weekly',tip:'约 0.3 KB .srs，匹配 Netflix 剧集与 CDN 域名'},
+ {g:'流媒体影音',lbl:'Disney+',name:'Disney+',url:RS_MCX+'disney.srs',fmt:'binary',out:'_alt',upd:'weekly',tip:'约 2.3 KB .srs，匹配 Disney+ 流媒体域名'},
+ {g:'流媒体影音',lbl:'TikTok',name:'TikTok',url:RS_MCX+'tiktok.srs',fmt:'binary',out:'_alt',upd:'weekly',tip:'约 0.5 KB .srs，匹配 TikTok 海外版与推流域名'},
+ {g:'流媒体影音',lbl:'Spotify',name:'Spotify',url:RS_MCX+'spotify.srs',fmt:'binary',out:'_alt',upd:'weekly',tip:'约 0.4 KB .srs，匹配 Spotify 音乐服务域名'},
+ {g:'流媒体影音',lbl:'Bilibili',name:'Bilibili',url:RS_MCX+'bilibili.srs',fmt:'binary',out:'direct',upd:'weekly',tip:'约 0.5 KB .srs，可设为直连或指定港澳台节点组解锁番剧'},
+ {g:'常用平台',lbl:'Telegram',name:'Telegram',url:RS_MCX+'telegram.srs',fmt:'binary',out:'_main',upd:'weekly',tip:'约 0.2 KB .srs，匹配 Telegram 官方域名'},
+ {g:'常用平台',lbl:'X / Twitter',name:'X / Twitter',url:RS_MCX+'twitter.srs',fmt:'binary',out:'_main',upd:'weekly',tip:'约 0.3 KB .srs，匹配 X / Twitter 域名与图床'},
+ {g:'常用平台',lbl:'Google',name:'Google',url:RS_MCX+'google.srs',fmt:'binary',out:'_main',upd:'weekly',tip:'约 8.1 KB .srs，匹配 Google 搜索、Drive、Play 等全系服务'},
+ {g:'常用平台',lbl:'Apple 直连',name:'Apple 服务',url:RS_MCX+'apple.srs',fmt:'binary',out:'direct',upd:'weekly',tip:'约 14.7 KB .srs，可将 Apple 商店/系统更新分流直连满速下载'},
+ {g:'常用平台',lbl:'Microsoft 直连',name:'Microsoft 服务',url:RS_MCX+'microsoft.srs',fmt:'binary',out:'direct',upd:'weekly',tip:'约 7.1 KB .srs，可将微软商店、Windows 更新、OneDrive 分流直连'},
+ {g:'常用平台',lbl:'游戏 CDN 直连',name:'国内游戏 CDN',url:RS_MCX+'category-games@cn.srs',fmt:'binary',out:'direct',upd:'weekly',tip:'约 0.6 KB .srs，让 Steam / Epic 等游戏国内下载节点直连不走代理流量'}
 ];
 function rsSheet(i){const st=S.st,r=i>=0?st.rule_sets[i]:{name:'',url:'',outbound:st.main_group,update:'weekly',format:''};
  const altGrp=(st.groups.find(g=>g.name!=st.main_group)||st.groups[0])?.name||st.main_group;
+ const pGrps=[...new Set(RS_PRESETS.map(p=>p.g))];
+ const pTabs=`<div class="seg p-seg" id="rpg">${pGrps.map((g,gi)=>`<button data-pg="${gi}" class="${gi==0?'on':''}">${g}</button>`).join('')}</div>`;
+ const pChips=gi=>RS_PRESETS.map((p,pi)=>p.g==pGrps[gi]?`<button class="chip" data-rsp="${pi}">${p.lbl}</button>`:'').join('');
  sheet(`<h3>${i>=0?'编辑规则集':'添加规则集'}</h3>
-${i<0?`<div class="fld"><label>常用预设 · 一键填入远程链接</label><div class="presets">${RS_PRESETS.map((p,pi)=>`<button class="chip" data-rsp="${pi}">${p.lbl}</button>`).join('')}</div><div class="mut sm2" id="rsp_tip"></div></div>`:''}
+${i<0?`<div class="fld"><label>常用预设 · 切换分类一键填入</label>${pTabs}<div class="presets" id="rpl" style="margin-top:8px">${pChips(0)}</div><div class="mut sm2" id="rsp_tip" style="margin-top:5px"></div></div>`:''}
 <div class="fld"><label>名称</label><input id="rn" maxlength="40" value="${esc(r.name)}" placeholder="如：Netflix"></div>
 <div class="fld"><label>URL（.srs 二进制或 sing-box 源格式 .json，支持自建镜像）</label><input id="ru" inputmode="url" autocapitalize="off" spellcheck="false" value="${esc(r.url)}" placeholder="https://…/geosite-netflix.srs"></div>
 <div class="fld"><label>去向</label><select id="ro">${outOpts(r.outbound)}</select></div>
@@ -28,13 +47,19 @@ ${i>=0?`<div class="set"><div>启用</div><div class="sw sm ${r.disabled?'':'on'
 <p class="mut sm2">保存后立即下载并用内核同一套解析器校验；选「拒绝」时会在 DNS 层直接拦截广告，不额外常驻第三方服务。</p>
 <div class="btns"><button class="btn pri" id="rs_ok">保存并下载</button>${i>=0?'<button class="btn dan" id="rs_del">删除</button>':''}<button class="btn" id="rs_x">取消</button></div>`,m=>{
   const segv=id=>m.querySelector('#'+id+' .on')?.dataset.v??'';
-  m.querySelectorAll('.seg button').forEach(b=>b.onclick=()=>{b.parentNode.querySelectorAll('button').forEach(x=>x.classList.toggle('on',x==b))});
-  m.querySelectorAll('[data-rsp]').forEach(b=>b.onclick=()=>{const p=RS_PRESETS[+b.dataset.rsp];
+  m.querySelectorAll('#rf button,#rp button').forEach(b=>b.onclick=()=>{b.parentNode.querySelectorAll('button').forEach(x=>x.classList.toggle('on',x==b))});
+  const bindChips=()=>m.querySelectorAll('[data-rsp]').forEach(b=>b.onclick=()=>{const p=RS_PRESETS[+b.dataset.rsp];
    m.querySelectorAll('[data-rsp]').forEach(x=>x.classList.toggle('on',x==b));
    m.querySelector('#rn').value=p.name;m.querySelector('#ru').value=p.url;
    m.querySelector('#ro').value=p.out=='_alt'?altGrp:p.out=='_main'?st.main_group:p.out;
    m.querySelectorAll('#rf button').forEach(x=>x.classList.toggle('on',x.dataset.v==p.fmt));
-   const tp=m.querySelector('#rsp_tip');if(tp)tp.textContent=p.tip});
+   if(p.upd)m.querySelectorAll('#rp button').forEach(x=>x.classList.toggle('on',x.dataset.v==p.upd));
+   const tp=m.querySelector('#rsp_tip');if(tp)tp.textContent=trText(p.tip)});
+  bindChips();
+  m.querySelectorAll('#rpg button').forEach(b=>b.onclick=()=>{
+   m.querySelectorAll('#rpg button').forEach(x=>x.classList.toggle('on',x==b));
+   const rpl=m.querySelector('#rpl');if(rpl){rpl.innerHTML=pChips(+b.dataset.pg);trNode(rpl);bindChips()}
+   const tp=m.querySelector('#rsp_tip');if(tp)tp.textContent=''});
   const en=m.querySelector('#ren');if(en)en.onclick=()=>en.classList.toggle('on');
   m.querySelector('#rs_x').onclick=()=>m.remove();
   m.querySelector('#rs_ok').onclick=async e=>{const rs={name:m.querySelector('#rn').value.trim(),url:m.querySelector('#ru').value.trim(),outbound:m.querySelector('#ro').value,update:segv('rp')||'weekly',format:segv('rf'),disabled:en?!en.classList.contains('on'):false};
@@ -54,12 +79,12 @@ function importSheet(){sheet(`<h3>导入</h3><p class="mut sm2" style="margin-bo
  m.querySelector('#i_pv').onclick=async e=>{const src=m.querySelector('#isrc .on').dataset.v;let body={};
   if(src=='file'){const f=m.querySelector('#if').files[0];if(!f)return toast('先选择文件',1);if(f.size>2e6)return toast('文件超过 2 MB',1);body.text=await f.text()}
   else if(src=='url'){body.url=m.querySelector('#iu').value.trim();if(!body.url)return toast('填写 URL',1)}else{body.text=m.querySelector('#it').value;if(!body.text.trim())return toast('内容为空',1)}
-  const b=e.target;b.disabled=true;b.textContent='解析中…';let p;try{p=await A('/import/preview',body)}catch(er){toast('✗ '+er.message,1);b.disabled=false;b.textContent='预览';return}b.disabled=false;b.textContent='重新预览';
+  const b=e.target;b.disabled=true;b.textContent=trText('解析中…');let p;try{p=await A('/import/preview',body)}catch(er){toast('✗ '+er.message,1);b.disabled=false;b.textContent=trText('预览');return}b.disabled=false;b.textContent=trText('重新预览');
   const AC={add:'新增',same:'已存在',rename:'重名→改名',replace:'替换'};
-  m.querySelector('#i_res').innerHTML=`<div class="card inset" style="margin-top:12px"><h3>${esc(p.kind)}</h3>${(p.summary||[]).map(x=>`<div class="sm2">• ${esc(x)}</div>`).join('')}${(p.warns||[]).map(x=>`<div class="sm2" style="color:var(--warn)">⚠ ${esc(x)}</div>`).join('')}
+  const ir=m.querySelector('#i_res');ir.innerHTML=`<div class="card inset" style="margin-top:12px"><h3>${esc(p.kind)}</h3>${(p.summary||[]).map(x=>`<div class="sm2">• ${esc(x)}</div>`).join('')}${(p.warns||[]).map(x=>`<div class="sm2" style="color:var(--warn)">⚠ ${esc(x)}</div>`).join('')}
 ${p.nodes.length?`<div class="list" style="margin-top:8px;max-height:30vh;overflow:auto">${p.nodes.map(n=>`<div class="set"><div style="min-width:0;flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(n.name)} ${ptag(n.type)}</div><span class="mut sm2">${AC[n.action]||n.action}</span></div>`).join('')}</div>`:''}
 ${p.rules.length?`<div class="sm2 mut" style="margin-top:8px">规则：${p.rules.map(r=>esc(r.name)).join('、')}</div>${p.need_target?`<div class="fld" style="margin-top:8px"><label>「代理」类规则走哪个组</label><select id="itg">${outOpts(S.st.main_group)}</select></div>`:''}`:''}
-<div class="btns"><button class="btn pri" id="i_ap">确认导入</button></div></div>`;
+<div class="btns"><button class="btn pri" id="i_ap">确认导入</button></div></div>`;trNode(ir);
   m.querySelector('#i_ap').onclick=async ev=>{const tg=m.querySelector('#itg');const j=await act('/import/apply',{token:p.token,target:tg?tg.value:''},null,ev.target);if(j){toast(j.nodes_added!=null?`✓ 新增 ${j.nodes_added} 个节点、${j.rules_added} 条规则`:'✓ 配置已替换');m.remove();render()}}}})}
 
 // ---- 高级模式 ----
@@ -71,7 +96,7 @@ async function rawSheet(){let r;try{r=await A('/raw')}catch(e){return toast('✗
 <div class="btns"><button class="btn" id="r_ck">校验</button><button class="btn pri" id="r_ap">校验并应用</button><button class="btn" id="r_x">关闭</button></div>`,m=>{
  const ta=m.querySelector('#rt'),msg=m.querySelector('#r_msg');let cur='cfg',edit=r.text;
  m.querySelectorAll('#rv button').forEach(b=>b.onclick=()=>{if(cur=='cfg')edit=ta.value;cur=b.dataset.v;m.querySelectorAll('#rv button').forEach(x=>x.classList.toggle('on',x==b));ta.value=cur=='cfg'?edit:r.singbox;ta.readOnly=cur!='cfg';m.querySelector('#r_ck').disabled=m.querySelector('#r_ap').disabled=cur!='cfg'});
- const show=(ok,t)=>{msg.style.color=ok?'var(--ok)':'var(--bad)';msg.innerHTML=t};
+ const show=(ok,t)=>{msg.style.color=ok?'var(--ok)':'var(--bad)';msg.innerHTML=t;trNode(msg)};
  m.querySelector('#r_x').onclick=()=>m.remove();
  m.querySelector('#r_ck').onclick=async()=>{try{const j=await A('/raw/check',{text:ta.value});show(1,'✓ 校验通过：'+j.summary.map(esc).join('；'))}catch(e){show(0,'✗ '+esc(e.message))}};
  m.querySelector('#r_ap').onclick=async()=>{try{await A('/raw/apply',{text:ta.value})}catch(er){return show(0,'✗ '+er.message)}m.remove();toast('已应用，请在 90 秒内确认');await loadState();render()}})}

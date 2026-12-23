@@ -65,6 +65,15 @@
     "dir": "/etc/tinylane/ruleset",
     "update_days": 7
   },
+  "rule_sets": [
+    {
+      "name": "全屋去广告（精简）",
+      "url": "https://raw.githubusercontent.com/217heidai/adblockfilters/main/rules/adblocksingboxlite.srs",
+      "format": "binary",
+      "outbound": "block",
+      "update": "daily"
+    }
+  ],
   "hy2_mtu_fix": {
     "initial_packet_size": 1200,
     "disable_path_mtu_discovery": true

@@ -12,7 +12,7 @@ const svg=k=>`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-
 const MODES={rule:'规则分流',global:'全局代理',direct:'全局直连'};
 const MT={domain:'完整域名',domain_suffix:'域名后缀',domain_keyword:'关键词',domain_regex:'正则',ip_cidr:'IP 段',port:'端口',source_ip:'来源 IP'};
 const LS=localStorage;
-const S={rx:{},tab:LS.tl_tab||'ov',theme:LS.tl_theme||'auto',accent:LS.tl_accent||'blue',ndSort:LS.tl_ndsort||'pri',ndQ:'',ndOk:LS.tl_ndok=='1',gCol:(()=>{try{return JSON.parse(LS.tl_gcol||'{}')}catch(e){return{}}})(),gExp:{},allNd:false,ndLim:{},st:null,lv:{traffic:[]},cx:null,lgv:'dev',appView:false,paused:false,q:'',sub:['rule','net','wd','gn','sys','about'].includes(LS.tl_sub)?LS.tl_sub:'rule',ord:{},rules:null,busy:{}};
+const S={rx:{},tab:LS.tl_tab||'ov',theme:LS.tl_theme||'auto',accent:LS.tl_accent||'blue',lang:LS.tl_lang||((navigator.language||'zh').toLowerCase().startsWith('zh')?'zh':'en'),ndSort:LS.tl_ndsort||'pri',ndQ:'',ndOk:LS.tl_ndok=='1',gCol:(()=>{try{return JSON.parse(LS.tl_gcol||'{}')}catch(e){return{}}})(),gExp:{},allNd:false,ndLim:{},st:null,lv:{traffic:[]},cx:null,lgv:'dev',appView:false,paused:false,q:'',sub:['rule','net','wd','gn','sys','about'].includes(LS.tl_sub)?LS.tl_sub:'rule',ord:{},rules:null,busy:{}};
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const fmtR=b=>b>=1048576?(b/1048576).toFixed(1)+' MB/s':b>=1024?Math.round(b/1024)+' KB/s':Math.round(b||0)+' B/s';
 const fmtB=b=>b>=1073741824?(b/1073741824).toFixed(2)+' GB':b>=1048576?(b/1048576).toFixed(1)+' MB':Math.round((b||0)/1024)+' KB';
@@ -20,8 +20,8 @@ const kb=v=>v>=1024?(v/1024).toFixed(1)+' MB/s':v+' KB/s';
 const tz={timeZone:'Asia/Shanghai',hour12:false};
 function tfmt(u){if(!u)return'—';const d=new Date(u*1e3),n=new Date(),day=x=>x.toLocaleDateString('zh-CN',tz);const hm=d.toLocaleTimeString('zh-CN',{...tz,hour:'2-digit',minute:'2-digit'});if(day(d)==day(n))return hm;const y=new Date(n-864e5);return day(d)==day(y)?'昨天 '+hm:d.toLocaleDateString('zh-CN',{...tz,month:'2-digit',day:'2-digit'})+' '+hm}
 function ago(u){if(!u)return'未检测';const s=Date.now()/1e3-u;return s<60?'刚刚':s<3600?Math.floor(s/60)+' 分钟前':Math.floor(s/3600)+' 小时前'}
-function toast(t,bad){const e=document.createElement('div');e.className='toast'+(bad?' bad':'');e.textContent=t;document.body.appendChild(e);setTimeout(()=>e.remove(),bad?4200:1800)}
-function sheet(html,onMount){const m=document.createElement('div');m.className='mask';const g=html.startsWith('<div class="grab"')||html.startsWith('<div id="login"')?'':'<div class="grab"></div>';m.innerHTML=`<div class="sheet">${g}${html}</div>`;m.onclick=e=>{if(e.target===m)m.remove()};m.addEventListener('touchmove',e=>{if(e.target===m)e.preventDefault()},{passive:false});document.body.appendChild(m);onMount&&onMount(m);if(!m.querySelector('#login'))swipeSheet(m);return m}
+function toast(t,bad){const e=document.createElement('div');e.className='toast'+(bad?' bad':'');e.textContent=trText(t);document.body.appendChild(e);setTimeout(()=>e.remove(),bad?4200:1800)}
+function sheet(html,onMount){const m=document.createElement('div');m.className='mask';const g=html.startsWith('<div class="grab"')||html.startsWith('<div id="login"')?'':'<div class="grab"></div>';m.innerHTML=`<div class="sheet">${g}${html}</div>`;trNode(m);m.onclick=e=>{if(e.target===m)m.remove()};m.addEventListener('touchmove',e=>{if(e.target===m)e.preventDefault()},{passive:false});document.body.appendChild(m);onMount&&onMount(m);if(!m.querySelector('#login'))swipeSheet(m);return m}
 function scrollLock(on){const v=on?'hidden':'';document.documentElement.style.overflow=v;document.body.style.overflow=v}
 new MutationObserver(()=>scrollLock(!!document.querySelector('body>.mask'))).observe(document.body,{childList:true});
 function swipeSheet(m){const s=m.querySelector('.sheet');if(!s)return;let y0=0,t0=0,dy=0,st=0;
@@ -54,7 +54,7 @@ function kids(a,b){const bc=[...b.childNodes],ac=[...a.childNodes],keyed=bc.leng
    const want=prev?prev.nextSibling:a.firstChild;if(o!==want)a.insertBefore(o,want);prev=o}
   m.forEach(n=>n.remove());return}
  for(let i=0;i<bc.length;i++){if(i<ac.length)morph(ac[i],bc[i]);else a.appendChild(bc[i])}for(let i=bc.length;i<ac.length;i++)ac[i].remove()}
-function patch(el,html){if(!el)return;const t=document.createElement(el.tagName);t.innerHTML=html;kids(el,t)}
+function patch(el,html){if(!el)return;const t=document.createElement(el.tagName);t.innerHTML=html;trNode(t);kids(el,t)}
 const ptag=t=>t=='hysteria2'?'<span class="tag t-hy2">hy2</span>':t=='vless'?'<span class="tag t-vl">VLESS</span>':`<span class="tag">${esc(t)}</span>`;
 const egTag=d=>{const e=d&&d.egress;if(d&&d.eg_pending&&!(e&&e.ip))return '<span class="tag">出口检测中…</span>';if(e&&e.ip)return `<span class="tag" data-egt="${esc(d.name)}" title="${esc([e.org,e.city].filter(Boolean).join(' · ')+' · 点击重测')}">${esc(e.cc?e.cc+' ':'')}${esc(e.ip)}</span>`;if(e&&e.err)return `<span class="tag t-blk" data-egt="${esc(d.name)}" title="${esc(e.err)} · 点击重测">出口未测出</span>`;return ''};
 const nmRe=p=>{p=(p||'').trim();if(!p)return null;if(p.length>1&&p[0]=='/'&&p.endsWith('/')){try{const r=new RegExp(p.slice(1,-1),'i');return s=>r.test(s)}catch(e){return null}}const k=p.split(/[|,，]/).map(x=>x.trim().toLowerCase()).filter(Boolean);return k.length?s=>{s=s.toLowerCase();return k.some(x=>s.includes(x))}:null};
@@ -88,14 +88,18 @@ function nav(){
  const h=TABS.map(([k,n])=>`<button data-t="${k}" class="${S.tab==k?'on':''}"><span class="tb-ic">${svg(k)}</span><span>${n}</span></button>`).join('');
  $('#tb').innerHTML=h;
  $('#side').innerHTML='<div class="logo"><i></i><span class="logo-t"><b>TinyLane</b><span class="lver" id="sver"></span></span></div>'+TABS.map(([k,n])=>`<button data-t="${k}" class="${S.tab==k?'on':''}">${svg(k)}${n}</button>`).join('')+`<div class="side-ft" id="sft"><b><span class="dot d-idle"></span>连接中…</b></div>`;
+ trNode($('#tb'));trNode($('#side'));
  document.querySelectorAll('[data-t]').forEach(b=>b.onclick=()=>goTab(b.dataset.t));
 }
-function head(){const st=S.st;if(!st)return;const p=$('#mpill');
- p.textContent=st.fallback?'内核异常·直连':st.enabled?MODES[st.mode]:'已停用';p.className='pill'+(st.enabled&&!st.fallback?'':' off');
+function head(){const st=S.st;
+ const lb=$('#lng');if(lb){const en=S.lang=='en';lb.textContent=en?'中':'EN';lb.classList.toggle('zh',en);lb.title=en?'切换中文':'Switch to English';lb.setAttribute('aria-label',en?'切换中文':'Switch to English')}
+ const tb=$('#thm');if(tb){tb.title=S.lang=='en'?'Theme':'主题';tb.setAttribute('aria-label',S.lang=='en'?'Toggle theme':'切换浅色/深色')}
+ if(!st)return;const p=$('#mpill');
+ p.textContent=trText(st.fallback?'内核异常·直连':st.enabled?MODES[st.mode]:'已停用');p.className='pill'+(st.enabled&&!st.fallback?'':' off');
  $('#hsw').className='sw'+(st.enabled?' on':'');const l=S.lv.traffic.at(-1)||[0,0];$('#hspd').innerHTML=`↓ ${fmtR(l[1])}<br>↑ ${fmtR(l[0])}`;
  const v=st.version?'v'+String(st.version).replace(/^v/,''):'';
  const hv=$('#hver'),sv=$('#sver');if(hv&&hv.textContent!==v)hv.textContent=v;if(sv&&sv.textContent!==v)sv.textContent=v;
- const sf=$('#sft');if(sf&&v){sf.innerHTML=`<b><span class="dot ${st.core_up?'d-ok':'d-bad'}"></span>${st.core_up?'内核运行中':'内核未响应'}</b><div class="mono" style="margin-top:3px">${esc(v)} · 内存 ${fmtB(st.rss?.core||0)}</div>`}}
+ const sf=$('#sft');if(sf&&v){sf.innerHTML=`<b><span class="dot ${st.core_up?'d-ok':'d-bad'}"></span>${st.core_up?'内核运行中':'内核未响应'}</b><div class="mono" style="margin-top:3px">${esc(v)} · 内存 ${fmtB(st.rss?.core||0)}</div>`;trNode(sf)}}
 function sPath(pts){if(pts.length<2)return'';let d=`M${pts[0][0].toFixed(1)},${pts[0][1].toFixed(1)}`;
  if(pts.length==2)return d+` L${pts[1][0].toFixed(1)},${pts[1][1].toFixed(1)}`;
  for(let i=1;i<pts.length-1;i++){const mx=(pts[i][0]+pts[i+1][0])/2,my=(pts[i][1]+pts[i+1][1])/2;d+=` Q${pts[i][0].toFixed(1)},${pts[i][1].toFixed(1)} ${mx.toFixed(1)},${my.toFixed(1)}`}
@@ -122,19 +126,20 @@ V.ov=()=>{const st=S.st,g=grp(st.main_group)||st.groups[0],n=g?.now||'—',nd=no
   ?`<div class="callout">${dsvg('lock')}<div class="co-tx">手动锁定至 <b>${tfmt(g.hold_until)}</b> 后恢复自动</div>${giMain>=0?`<button class="btn" style="height:26px;font-size:12px;padding:0 10px" data-auto="${giMain}">恢复自动</button>`:''}</div>`
   :mg?`<div class="callout dl" data-go="nd">${dsvg('arrow')}<div class="co-tx">${esc(gl(mg))} · <b>${esc(mg.now||'—')}</b></div>${nodeBy(mg.now).health?.delay?`<span class="co-ms mono">${nodeBy(mg.now).health.delay} ms</span>`:''}<span style="opacity:.6">›</span></div>`
   :`<div class="callout">${dsvg('pulse')}<div class="co-tx">看门狗正常守护 · ${ago(g?.last_check)}检测</div></div>`;
- const subWarn=(()=>{for(const s of st.subs||[]){const u=(s.sub_up||0)+(s.sub_down||0),tot=s.sub_total>0?s.sub_total:(s.quota_gb>0?s.quota_gb*1073741824:0),pct=tot>0?Math.round(u/tot*100):0,days=s.sub_expire>0?Math.ceil((s.sub_expire-Date.now()/1e3)/86400):null;
+ const subWarn=(()=>{for(const s of st.subs||[]){const dl=subLiveOf(s.name),u=(s.sub_up||0)+(s.sub_down||0)+(dl.up||0)+(dl.down||0),tot=s.sub_total>0?s.sub_total:(s.quota_gb>0?s.quota_gb*1073741824:0),pct=tot>0?Math.round(u/tot*100):0,days=s.sub_expire>0?Math.ceil((s.sub_expire-Date.now()/1e3)/86400):null;
   if(tot>0&&pct>=90)return `订阅「${s.name}」流量已用 ${pct}% · ${fmtB(u)} / ${fmtB(tot)}`;
   if(days!==null&&days<=5)return days<=0?`订阅「${s.name}」套餐已到期`:`订阅「${s.name}」将在 ${days} 天后到期`}return ''})();
+ const showBlk=(st.dns_blocked>0)||(st.rule_sets||[]).some(r=>!r.disabled&&r.outbound=='block');
  return `<div class="eyebrow"><span class="dot d-${st.enabled&&!st.fallback?hdot(h):'idle'}"></span>${stTxt} · ${MODES[st.mode]||''}</div>
 <h2 class="ovh">概览</h2>${rawBanner()}
 ${st.fallback?'<div class="banner bad"><span>内核短时间内多次崩溃，已自动撤掉透明代理，全部设备临时直连上网；稳定后将自动恢复。</span></div>':''}
 ${st.enabled?'':'<div class="banner"><span>代理已停用，所有设备当前直连上网。</span><button class="btn pri" data-a="power">立即开启</button></div>'}
 ${subWarn?`<div class="callout dl" style="margin-bottom:12px" data-go="sb">${dsvg('bolt')}<div class="co-tx">${esc(subWarn)}</div><span style="opacity:.6">›</span></div>`:''}
-<div class="stat-pills">
- <button class="sp-pill dl" data-go="dv"><span style="color:var(--ok)">${dsvg('phone')}</span><span><b>${on}</b>/${totDev||'…'} 台在线</span></button>
- <div class="sp-pill"><span style="color:var(--acc)">${dsvg('pulse')}</span><span>今日 <b>${todayStr}</b></span></div>
- <button class="sp-pill dl" data-go="lg"><span style="color:var(--warn)">${dsvg('bolt')}</span><span><b>${cx?cx.total:'…'}</b> 活动连接</span></button>
- ${st.dns_blocked>0?`<button class="sp-pill dl" data-go-blk><span style="color:var(--bad)">${dsvg('shield')}</span><span>拦截 <b>${st.dns_blocked}</b></span></button>`:''}
+<div class="stat-pills${showBlk?' c4':''}">
+ <button class="sp-pill dl" data-go="dv"><span style="color:var(--ok)">${dsvg('phone')}</span><span><b>${on}</b>/${totDev||'…'} 在线</span></button>
+ <div class="sp-pill"><span style="color:var(--acc)">${dsvg('pulse')}</span><span>${showBlk?'':'今日 '}<b>${todayStr}</b></span></div>
+ <button class="sp-pill dl" data-go="lg"><span style="color:var(--warn)">${dsvg('bolt')}</span><span><b>${cx?cx.total:'…'}</b> 连接</span></button>
+ ${showBlk?`<button class="sp-pill dl" data-go-blk><span style="color:var(--bad)">${dsvg('shield')}</span><span><b>${st.dns_blocked||0}</b> 拦截</span></button>`:''}
 </div>
 <div class="card hero ${heroCls}">
  <div class="hero-grid">
@@ -198,17 +203,20 @@ ${listHTML}
 <div class="card${S.allNd?'':' gcol'}"><div class="ghd" style="${S.allNd?'':'margin-bottom:0'}"><h3><button class="gcol-btn" data-allnd aria-expanded="${!!S.allNd}"><i class="gchev">▾</i><span>全部节点</span></button></h3><span class="mut sm2">${st.nodes.length} 节点</span><button class="btn soft" style="height:28px;font-size:12px;padding:0 10px" data-a="addnode">＋ 手动添加</button></div>${S.allNd?`${ndSecs(st)}<p class="mut" style="font-size:11.5px;margin-top:10px">测速消耗下载 ${Math.round(st.watchdog.down_bytes/1024)} KB 与上传 ${Math.round(st.watchdog.up_bytes/1024)} KB；解锁检测按需实时探测。</p>`:''}</div>`};
 const maskURL=u=>{const m=/^(\w+:\/\/[^/]+)(\/[^/?#]*)?/.exec(u||'');return m?m[1]+(m[2]&&m[2].length>1?m[2]+'/•••':'/•••'):'•••'};
 const AUTO={weekly:'每周一 08:00',daily:'每天 08:00',off:'手动'};
-function subQuota(s){const used=(s.sub_up||0)+(s.sub_down||0),tot=s.sub_total>0?s.sub_total:(s.quota_gb>0?s.quota_gb*1073741824:0),hasQ=used>0||tot>0||s.sub_expire>0;
+const subLiveOf=n=>{const m=S.lv&&S.lv.sub_live!==undefined?S.lv.sub_live:(S.st?.sub_live||{});return m[n]||{up:0,down:0}};
+function subQuota(s){const dl=subLiveOf(s.name),du=dl.up||0,dd=dl.down||0,add=du+dd,up=(s.sub_up||0)+du,dn=(s.sub_down||0)+dd,used=up+dn,tot=s.sub_total>0?s.sub_total:(s.quota_gb>0?s.quota_gb*1073741824:0),hasQ=used>0||tot>0||s.sub_expire>0;
  if(!hasQ&&!s.sub_note)return `<div class="qbar-w"><div class="qbar-h"><span class="mut">暂无流量统计</span></div></div>`;
- const pct=tot>0?Math.min(100,Math.round(used/tot*100)):0;
+ const pctRaw=tot>0?Math.min(100,used/tot*100):0,pct=Math.round(pctRaw);
  const days=s.sub_expire>0?Math.ceil((s.sub_expire-Date.now()/1e3)/86400):null;
  const cls=pct>=92?'bad':pct>=80?'warn':'';
  const dtag=days===null?(tot>0?'':'<span class="tag t-dir">不限流量</span>'):days<=0?'<span class="tag t-blk">已到期</span>':days<=7?`<span class="tag t-warn">剩 ${days} 天</span>`:`<span class="tag">剩 ${days} 天</span>`;
- const ud=s.sub_up>0&&s.sub_down>0?` · ↓${fmtB(s.sub_down)} ↑${fmtB(s.sub_up)}`:'';
+ const ud=up>0&&dn>0?` · ↓${fmtB(dn)} ↑${fmtB(up)}`:'';
  const txt=tot>0?`<span class="mono">已用 ${fmtB(used)} / ${fmtB(tot)} · ${pct}%</span>`:used>0?`<span class="mono">已用 ${fmtB(used)}${ud}</span>`:`<span class="mut">${esc(s.sub_note||'不限流量')}</span>`;
- const bar=tot>0?`<div class="qbar"><i class="${cls}" style="width:${pct}%"></i></div>`:used>0?`<div class="qbar"><i class="unl"></i></div>`:'';
- return `<div class="qbar-w"><div class="qbar-h">${txt}${dtag}</div>${bar}</div>`}
-V.sb=()=>{const st=S.st;if(st.subs.length&&!S.subQAt&&!S.subQBusy)setTimeout(()=>syncSubQuota(false),0);return `<h2>订阅 <span class="mut">${st.subs.length} 个来源</span></h2>${st.subs.length?`<div class="cards-2">${st.subs.map((s,i)=>`<div class="card"><h3>${esc(s.name)}<span class="tag t-px">${s.count||0} 节点</span><span class="sp"></span><button class="btn ghost" style="height:28px;font-size:12.5px" data-es="${i}">编辑</button><button class="btn ghost dan" style="height:28px;font-size:12.5px" data-ds="${i}">删除</button></h3>${s.last_error?`<div class="banner bad"><span>上次自动更新失败：${esc(s.last_error)}</span></div>`:''}<div class="dev-metrics" style="grid-template-columns:minmax(0,1fr) minmax(0,1fr)"><div><small>上次更新</small><span class="mono kv-pair">${esc(s.updated||'从未')}</span></div><div><small>自动计划</small><span class="kv-pair">${AUTO[s.auto]||s.auto}</span></div></div>${subQuota(s)}<div class="row" style="margin-top:12px"><div class="mono mut" style="flex:1;min-width:0;font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(maskURL(s.url))}</div><button class="btn pri" data-upd="${i}">立即更新</button></div></div>`).join('')}</div>`:'<div class="card mut">还没有订阅，点下方按钮添加订阅地址即可自动导入节点。</div>'}
+ const bar=tot>0?`<div class="qbar"><i class="${cls}" style="width:${pctRaw.toFixed(2)}%"></i></div>`:used>0?`<div class="qbar"><i class="unl"></i></div>`:'';
+ const live=add>0?`<div class="qbar-live"><i class="dot d-ok"></i><span class="mono">实时 +${fmtB(add)}</span><span class="mut">· 后台自动校准</span></div>`:'';
+ return `<div class="qbar-w"><div class="qbar-h">${txt}${dtag}</div>${bar}${live}</div>`}
+function upSubQuotas(){if(S.tab!='sb'||!S.st?.subs?.length)return;S.st.subs.forEach((s,i)=>{const el=document.querySelector(`[data-sq="${i}"]`);if(el)patch(el,subQuota(s))})}
+V.sb=()=>{const st=S.st;if(st.subs.length&&!S.subQAt&&!S.subQBusy)setTimeout(()=>syncSubQuota(false),0);return `<h2>订阅 <span class="mut">${st.subs.length} 个来源</span></h2>${st.subs.length?`<div class="cards-2">${st.subs.map((s,i)=>`<div class="card"><h3>${esc(s.name)}<span class="tag t-px">${s.count||0} 节点</span><span class="sp"></span><button class="btn ghost" style="height:28px;font-size:12.5px" data-es="${i}">编辑</button><button class="btn ghost dan" style="height:28px;font-size:12.5px" data-ds="${i}">删除</button></h3>${s.last_error?`<div class="banner bad"><span>上次自动更新失败：${esc(s.last_error)}</span></div>`:''}<div class="dev-metrics" style="grid-template-columns:minmax(0,1fr) minmax(0,1fr)"><div><small>上次更新</small><span class="mono kv-pair">${esc(s.updated||'从未')}</span></div><div><small>自动计划</small><span class="kv-pair">${AUTO[s.auto]||s.auto}</span></div></div><div data-sq="${i}">${subQuota(s)}</div><div class="row" style="margin-top:12px"><div class="mono mut" style="flex:1;min-width:0;font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(maskURL(s.url))}</div><button class="btn pri" data-upd="${i}">立即更新</button></div></div>`).join('')}</div>`:'<div class="card mut">还没有订阅，点下方按钮添加订阅地址即可自动导入节点。</div>'}
 <button class="btn dash" data-es="-1">＋ 添加订阅</button>
 <div class="card"><h3>导入设置</h3><div class="fld"><label>过滤信息条目（名称含这些的不导入，| 分隔）</label><input id="ix" value="${esc(st.import.exclude)}"></div><div class="set"><div>自动检测出口<div class="mut sm2">新节点导入后经该节点测一次出口 IP，一次只测一个</div></div><div class="sw ${st.import.egress_probe?'on':''}" id="iep"></div></div><div class="btns"><button class="btn pri" data-a="impset">保存</button><button class="btn" data-a="ixdef">恢复默认</button><button class="btn" data-a="egall">重测全部出口</button></div></div>
 <p class="mut sm2" style="margin:10px 2px">支持 Clash YAML、Base64 / 明文分享链接、sing-box JSON（hy2 / VLESS / VMess / Trojan / SS / TUIC / AnyTLS）。手动节点永久保留；更新前先预览差异。</p>`};
@@ -238,6 +246,7 @@ function devMore(d){if(!d)return;sheet(`<h3>${esc(dname(d))}</h3><div class="mon
  m.querySelector('#am_ban').onclick=()=>{m.remove();confirmSheet('拉黑这台设备？','路由器会丢弃它的所有包（含 DHCP/DNS），可随时解除。',()=>act('/device/block',{mac:d.mac,block:true},'已拉黑').then(loadConns))}})}
 function renDev(d){if(!d)return;sheet(`<h3>改名 / 类型</h3><div class="fld"><label>名称</label><input id="rn" value="${esc(d.name||d.hostname||'')}" maxlength="64"></div><div class="fld"><label>类型</label><select id="rt"><option value="">自动识别</option>${Object.entries(DT).map(([k,v])=>`<option value="${k}" ${d.type==k?'selected':''}>${v[1]}</option>`).join('')}</select></div><div class="btns"><button class="btn pri" id="ok">保存</button><button class="btn" id="cn">取消</button></div>`,m=>{m.querySelector('#cn').onclick=()=>m.remove();m.querySelector('#ok').onclick=()=>{act('/device/name',{mac:d.mac,name:m.querySelector('#rn').value,type:m.querySelector('#rt').value},'已保存').then(loadConns);m.remove()}})}
 function viewConns(ip,online){S.tab=LS.tl_tab='lg';nav();if(online){S.lgv='dev';render();scrollTo(0,0);loadConns();setTimeout(()=>{if(S.cx?.devices.some(x=>x.ip==ip))openDrawer(ip)},60)}else{S.lgv='hist';S.hip=ip;S.hist=null;render();scrollTo(0,0);loadHist()}}
+function viewBlocks(ip){S.lgv='blk';S.bip=ip||'';goTab('lg')}
 V.dv=()=>{const cx=S.cx;if(!cx)return'<h2>设备</h2><div class="card mut">读取中…</div>';const ds=cx.devices.filter(d=>!d.black),bl=cx.devices.filter(d=>d.black);
  return `<h2>设备 <span class="mut">${ds.filter(d=>d.online).length} 在线${ds.some(d=>d.state=='sleep')?` · ${ds.filter(d=>d.state=='sleep').length} 休眠`:''} · 共 ${ds.length} 台</span></h2>
 ${ds.length?`<div class="cards-2">${ds.map(d=>`<div class="card ${dstC(d)}" data-k="${esc(d.mac||d.ip)}">
@@ -249,6 +258,7 @@ ${ds.length?`<div class="cards-2">${ds.map(d=>`<div class="card ${dstC(d)}" data
  <div class="dev-pills">
   <span class="tag ${d.guest&&S.st.guest.direct_only?'t-dir':d.mode=='follow'?'':'t-px'}">${esc(dmode(d))}</span>
   <span class="tag">${d.wifi?`${sig(d)}${esc(d.band)} · ${d.signal} dBm`:esc(d.conn||(d.online?'有线连接':'离线'))}</span>
+  ${d.dns_blocked>0&&d.ip?`<button class="tag t-blk dl" data-vblk="${esc(d.ip)}" title="查看该设备的广告拦截记录">拦截 ${d.dns_blocked}</button>`:''}
   ${d.state=='sleep'?`<span class="tag t-warn">休眠 · ${dago(d.last_active)}</span>`:''}
  </div>
  <div class="dev-metrics">
@@ -265,11 +275,15 @@ function connRows(list){return list.slice(0,80).map(c=>`<div class="lr" data-k="
 function histBody(){const h=S.hist;if(!h)return'<div class="card mut">读取中…</div>';const kind=r=>r.r.includes('reject')?'block':r.o=='direct'?'direct':r.g;
  return `<div class="mut sm2" style="margin:0 2px 8px">共 ${h.total} 条${h.total>h.list.length?'，显示最新 '+h.list.length+' 条':''} · 最早 ${h.oldest?tfmt(h.oldest):'—'} · 占用 ${fmtB(h.bytes)} / ${fmtB(h.cap_bytes)}</div><div class="card">${h.list.map(r=>`<div class="lr" data-k="${r.t}|${esc(r.s)}|${esc(r.h)}|${esc(r.p)}${r.k?'|k':''}"><div class="row"><b style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(appOf(r.h))}</b>${r.k?KTAG:outTag(kind(r))}<button class="btn ghost ib" aria-label="加规则" data-qr="${esc(r.h)}">⋯</button></div><div class="mono" style="margin:3px 0;font-size:12.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(r.h)}:${esc(r.p)}</div><div class="mut" style="font-size:11.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${tfmt(r.t)} · ${esc(devName(r.s))} · ${r.o!='direct'&&r.g!=r.o?'→ '+esc(r.o)+' · ':''}${esc(r.n)} · ${r.k?`↓${fmtB(r.d||0)} ↑${fmtB(r.u||0)}${r.e?' · 已结束':''}`:esc(r.r)}</div></div>`).join('')||'<p class="mut" style="padding:16px 0;text-align:center">没有记录</p>'}</div>`}
 async function loadHist(){try{const q=new URLSearchParams({hours:24,ip:S.hip||'',q:S.hq||''});S.hist=await A('/history?'+q);upLog(true)}catch(e){toast('✗ '+e.message,1)}}
-async function loadBlocks(){try{S.blks=await A('/dns/blocks');if(S.tab=='lg'&&S.lgv=='blk')upLog(true)}catch(e){toast('✗ '+e.message,1)}}
+async function loadBlocks(){try{S.blks=await A('/dns/blocks');if(S.tab=='lg'&&S.lgv=='blk')render()}catch(e){toast('✗ '+e.message,1)}}
 function blkBody(){const b=S.blks;if(!b){setTimeout(loadBlocks,0);return'<div class="card mut">读取中…</div>'}
- const q=(S.bq||'').trim().toLowerCase(),list=(b.items||[]).filter(x=>!q||x.d.includes(q)||appOf(x.d).toLowerCase().includes(q));
- return `<div class="blk-sum"><div class="card"><span>今日 DNS 拦截</span><b class="mono" style="color:var(--bad)">${b.total||0}</b><small class="mut">次请求已挡下</small></div><div class="card"><span>涉及广告域名</span><b class="mono">${b.unique||0}</b><small class="mut">最近去重上限 200</small></div></div>
-<div class="card">${list.length?list.map(x=>`<div class="lr" data-k="b|${esc(x.d)}"><div class="row"><div style="flex:1;min-width:0"><div class="mono" style="font-size:13px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(x.d)}</div><div class="mut" style="font-size:11.5px;margin-top:2px">${tfmt(x.t)} · ${esc(appOf(x.d))}</div></div><span class="tag t-blk">DNS 拦截${x.n>1?' ×'+x.n:''}</span><button class="btn ghost ib" title="误杀放行 / 加规则" aria-label="加规则" data-qr="${esc(x.d)}">⋯</button></div></div>`).join(''):`<div style="padding:20px 6px;text-align:center"><p class="mut">${b.total?'没有匹配的拦截域名':'今日暂无 DNS 广告拦截记录'}</p>${!b.total?'<p class="mut sm2" style="margin-top:6px">在「设置 → 分流规则 → 添加规则集」启用去广告规则后，DNS 层挡下的广告域名会自动记录在这里。</p>':''}</div>`}</div>`}
+ const q=(S.bq||'').trim().toLowerCase(),bip=S.bip||'';
+ const byDev=(b.items||[]).filter(x=>!bip||x.s==bip);
+ const list=byDev.filter(x=>!q||x.d.includes(q)||appOf(x.d).toLowerCase().includes(q)||(x.s&&devName(x.s).toLowerCase().includes(q)));
+ const sumTot=bip?(b.by_ip?.[bip]||byDev.reduce((a,x)=>a+(x.n||0),0)):(b.total||0);
+ const sumUniq=bip?new Set(byDev.map(x=>x.d)).size:(b.unique||0);
+ return `<div class="blk-sum"><div class="card"><span>${bip?esc(devName(bip))+' 今日拦截':'今日 DNS 拦截'}</span><b class="mono" style="color:var(--bad)">${sumTot}</b><small class="mut">次请求已挡下</small></div><div class="card"><span>涉及广告域名</span><b class="mono">${sumUniq}</b><small class="mut">按域名与设备去重</small></div></div>
+<div class="card">${list.length?list.map(x=>`<div class="lr" data-k="b|${esc(x.d)}|${esc(x.s||'')}"><div class="row"><div style="flex:1;min-width:0"><div class="mono" style="font-size:13px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(x.d)}</div><div class="mut" style="font-size:11.5px;margin-top:2px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${tfmt(x.t)}${x.s?` · ${esc(devName(x.s))}`:''} · ${esc(appOf(x.d))}</div></div><span class="tag t-blk">DNS 拦截${x.n>1?' ×'+x.n:''}</span><button class="btn ghost ib" title="误杀放行 / 加规则" aria-label="加规则" data-qr="${esc(x.d)}">⋯</button></div></div>`).join(''):`<div style="padding:20px 6px;text-align:center"><p class="mut">${b.total?(bip?'该设备今日暂无匹配拦截记录':'没有匹配的拦截域名'):'今日暂无 DNS 广告拦截记录'}</p>${!b.total?'<p class="mut sm2" style="margin-top:6px">在「设置 → 分流规则 → 添加规则集」启用去广告规则后，DNS 层挡下的广告域名会自动记录在这里。</p>':''}</div>`}</div>`}
 function devName(ip){const d=S.cx?.devices.find(x=>x.ip==ip);return d?dname(d):ip}
 function filt(list){const q=S.q.toLowerCase();return q?list.filter(c=>(c.host+' '+appOf(c.host)+' '+c.out+' '+c.group+' '+devName(c.src)).toLowerCase().includes(q)):list}
 function appView(list){const m={};list.forEach(c=>{const a=appOf(c.host),o=c.out=='direct'?'直连':c.group||c.out;(m[a]=m[a]||{t:0,o:{}});m[a].t++;m[a].o[o]=(m[a].o[o]||0)+1});const cols=['var(--ok)','var(--acc)','var(--purple)','#60a5fa','var(--warn)'];
@@ -277,13 +291,17 @@ function appView(list){const m={};list.forEach(c=>{const a=appOf(c.host),o=c.out
 function lgBody(){if(S.lgv=='blk')return blkBody();const cx=S.cx;if(!cx)return'<div class="card mut">读取中…</div>';if(S.lgv=='ev')return`<div class="card">${evList(60)}</div>`;if(S.lgv=='hist')return histBody();
  if(S.lgv=='all'){const l=filt(cx.conns);return`<div class="card" id="logbox">${S.appView?appView(l):connRows(l)}</div>`}return devList()}
 V.lg=()=>{const bc=S.blks?.total||S.st?.dns_blocked||0;
+ const blkDevs=(()=>{const by=S.blks?.by_ip||{},seen=new Set(),out=[];
+  (S.cx?.devices||[]).filter(d=>d.ip).forEach(d=>{seen.add(d.ip);out.push([d.ip,dname(d),by[d.ip]||d.dns_blocked||0])});
+  Object.keys(by).forEach(ip=>{if(!seen.has(ip))out.push([ip,devName(ip),by[ip]])});
+  return out.sort((a,b)=>b[2]-a[2])})();
  const sub=S.lgv=='all'?`<div class="flt"><button class="chip ${S.appView?'on':''}" data-av>应用视图</button><input id="fq" placeholder="搜索域名/应用/节点" value="${esc(S.q)}"><button class="chip" data-a="pause">${S.paused?'▶ 继续':'⏸ 暂停'}</button></div>`
   :S.lgv=='hist'?`<div class="flt"><select id="hd"><option value="">全部设备</option>${(S.cx?.devices||[]).filter(d=>d.ip).map(d=>`<option value="${esc(d.ip)}" ${S.hip==d.ip?'selected':''}>${esc(dname(d))}</option>`).join('')}</select><input id="hq" placeholder="搜索域名/节点" value="${esc(S.hq||'')}"><button class="chip" data-a="hload">刷新</button></div>`
-  :S.lgv=='blk'?`<div class="nd-flt"><input id="bq" placeholder="搜索被拦截的广告域名" value="${esc(S.bq||'')}"><button class="chip" data-a="bload">刷新</button>${bc?`<button class="chip" data-a="bclr">清空</button>`:''}</div>`:'';
+  :S.lgv=='blk'?`<div class="flt"><select id="bd"><option value="">全部设备</option>${blkDevs.map(([ip,nm,n])=>`<option value="${esc(ip)}" ${S.bip==ip?'selected':''}>${esc(nm)}${n?` (${n})`:''}</option>`).join('')}</select><input id="bq" placeholder="搜索域名" value="${esc(S.bq||'')}"><button class="chip" data-a="bload">刷新</button>${bc?`<button class="chip" data-a="bclr">清空</button>`:''}</div>`:'';
  return `<div class="nd-hd"><h2>日志</h2><button class="btn soft" style="height:30px;font-size:12.5px;padding:0 12px" data-a="diag">诊断域名</button></div>
 <div class="tabs-bar lg-tabs">${[['dev','设备'],['all','连接'],['hist','24h'],['blk','拦截'],['ev','事件']].map(([k,n])=>`<button data-lgv="${k}" class="${S.lgv==k?'on':''}">${n}${k=='blk'&&bc>0?`<span class="tcnt">${bc>999?'999+':bc}</span>`:''}</button>`).join('')}</div>
 ${sub}<div id="lgb">${lgBody()}</div>
-<p class="mut" style="font-size:11.5px;margin:4px 2px">${S.lgv=='blk'?'仅占约 12 KB 固定环形内存，按日自动清零；遇到误杀点右侧 ⋯ 可一键加直连放行。':S.lgv=='hist'?'24 小时历史：每 3 秒记录一次新连接，存于内存 /tmp（最多约 2 MB，重启清空）。':`当前活动连接共 ${S.cx?.total??'…'} 条（最多显示 300；标「内核直连」的每 5 秒采样）。点 ⋯ 一键加规则，点 ✕ 断开旧连接。`}</p>`};
+<p class="mut" style="font-size:11.5px;margin:4px 2px">${S.lgv=='blk'?'仅占约 16 KB 固定环形内存，按日自动清零；遇到误杀点右侧 ⋯ 可一键加直连放行。':S.lgv=='hist'?'24 小时历史：每 3 秒记录一次新连接，存于内存 /tmp（最多约 2 MB，重启清空）。':`当前活动连接共 ${S.cx?.total??'…'} 条（最多显示 300；标「内核直连」的每 5 秒采样）。点 ⋯ 一键加规则，点 ✕ 断开旧连接。`}</p>`};
 function devList(){const ds=S.cx.devices.filter(d=>d.online&&d.conns);return ds.length?`<div class="cards-2">${ds.map(d=>{const t=d.direct+d.proxy+d.blocked||1,dp=Math.round(d.direct/t*100),bp=Math.round(d.blocked/t*100);return `<div class="card dl" data-k="${esc(d.ip)}" data-dl="${esc(d.ip)}"><div class="dev"><div class="ico">${devIcon(d)}</div><div style="flex:1;min-width:0"><div class="row"><b style="flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(dname(d))}</b><span class="mut">›</span></div><div class="mut sm2">${d.conns} 个连接 · ↓ ${fmtR(d.down_rate)} · ↑ ${fmtR(d.up_rate)}</div><div class="bar"><i style="width:${dp}%;background:var(--ok)"></i><i style="width:${100-dp-bp}%;background:var(--acc)"></i><i style="width:${bp}%;background:var(--bad)"></i></div><div class="mut" style="font-size:11.5px;margin-top:5px"><span style="color:var(--ok)">直连 ${dp}%</span> · <span style="color:var(--acc)">代理 ${100-dp-bp}%</span>${bp?` · <span style="color:var(--bad)">拦截 ${bp}%</span>`:''}</div></div></div></div>`}).join('')}</div>`:'<div class="card mut">当前没有活动连接</div>'}
 function drawerList(){const ip=S.drawer;if(!ip||!S.cx)return'';const q=(S.dq||'').toLowerCase(),fo=S.dout||'全部',m={};
  S.cx.conns.filter(c=>c.src==ip).forEach(c=>{const k=c.host+(c.kern?'#k':'');if(!m[k])m[k]={...c,n:0,app:appOf(c.host),kb:0};m[k].n++;if(c.kern)m[k].kb+=c.down+c.up});
@@ -347,7 +365,7 @@ function notifyCard(){const n=S.st.notify||{};return `<div class="card"><h3>告�
 <div class="set"><div>新设备首次连入网络</div><div class="sw sm ${n.on_new_dev?'on':''}" data-nf="dev"></div></div>
 <div class="btns"><button class="btn pri" id="nf_save">保存推送</button><button class="btn" id="nf_test">发送测试</button></div></div>`}
 function gnView(){return `<div class="cols"><div>${guestCard()}</div><div>${notifyCard()}</div></div>`}
-function sysView(){const st=S.st;return `<div class="cols"><div>${updCard()}</div><div><div class="card"><h3>外观与配置备份</h3><div class="set">面板登录<span class="mut sm2" style="text-align:right">与 LuCI 共用 root 密码<br><a href="//${location.hostname}/cgi-bin/luci/admin/system/admin" target="_top" style="color:var(--acc)">在 LuCI 修改密码</a></span></div><div class="set">外观<div class="seg"><button data-th="auto" class="${S.theme=='auto'?'on':''}">自动</button><button data-th="light" class="${S.theme=='light'?'on':''}">暖纸</button><button data-th="dark" class="${S.theme=='dark'?'on':''}">深墨</button></div></div><div class="set">强调色<div class="seg"><button data-ac="blue" class="${S.accent!='teal'?'on':''}">靛蓝</button><button data-ac="teal" class="${S.accent=='teal'?'on':''}">青碧</button></div></div><div class="set">配置备份<div class="trail"><a class="btn" href="/api/export" download>导出</a><button class="btn" data-a="import">导入…</button></div></div><div class="set">高级模式<button class="btn" data-a="raw">原始配置</button></div><div class="set">账号会话<button class="btn dan" data-a="logout">退出登录</button></div></div>
+function sysView(){const st=S.st;return `<div class="cols"><div>${updCard()}</div><div><div class="card"><h3>外观与配置备份</h3><div class="set">面板登录<span class="mut sm2" style="text-align:right">与 LuCI 共用 root 密码<br><a href="//${location.hostname}/cgi-bin/luci/admin/system/admin" target="_top" style="color:var(--acc)">在 LuCI 修改密码</a></span></div><div class="set">外观<div class="seg"><button data-th="auto" class="${S.theme=='auto'?'on':''}">自动</button><button data-th="light" class="${S.theme=='light'?'on':''}">暖纸</button><button data-th="dark" class="${S.theme=='dark'?'on':''}">深墨</button></div></div><div class="set">强调色<div class="seg"><button data-ac="blue" class="${S.accent!='teal'?'on':''}">靛蓝</button><button data-ac="teal" class="${S.accent=='teal'?'on':''}">青碧</button></div></div><div class="set">语言<div class="seg"><button data-ln="zh" class="${S.lang!='en'?'on':''}">中文</button><button data-ln="en" class="${S.lang=='en'?'on':''}">English</button></div></div><div class="set">配置备份<div class="trail"><a class="btn" href="/api/export" download>导出</a><button class="btn" data-a="import">导入…</button></div></div><div class="set">高级模式<button class="btn" data-a="raw">原始配置</button></div><div class="set">账号会话<button class="btn dan" data-a="logout">退出登录</button></div></div>
 <div class="card"><h3>系统状态</h3><div class="kv"><div><span>版本</span>${esc(st.version)}</div><div><span>内核内存</span>${fmtB(st.rss.core)}</div><div><span>守护进程</span>${fmtB(st.rss.daemon)}</div><div><span>内核状态</span>${st.core_up?'运行中':'未响应'}</div><div><span>内核重启</span>${st.core_restarts} 次</div><div><span>自保状态</span>${st.fallback?'直连中':'正常'}</div></div></div></div></div>`}
 async function loadPinned(force){if(S.pinLoading)return;S.pinLoading=1;try{S.pin=await A('/about/pinned'+(force?'?refresh=1':''));if(force&&!S.pin.err)toast('置顶项目已同步')}catch(e){if(force)toast('✗ 同步失败：'+e.message,1)}finally{S.pinLoading=0;if(S.tab=='st'&&S.sub=='about')render()}}
 function aboutView(){const st=S.st,v=st.version?'v'+String(st.version).replace(/^v/,''):'';const isBeta=/-/.test(v);
@@ -394,7 +412,7 @@ function aboutView(){const st=S.st,v=st.version?'v'+String(st.version).replace(/
 </div>`}
 function syncTitle(){const nt=$('#ntitle');if(!nt)return;const h=document.querySelector('#view h2');const t=h?(h.firstChild?.textContent||'').trim():'';if(nt.textContent!==t)nt.textContent=t}
 function render(){if(!S.st||S.dragging)return;const v=$('#view');const chg=v.dataset.tab!==S.tab||!v.firstChild;
- if(chg){v.innerHTML=V[S.tab]();v.dataset.tab=S.tab;v.classList.remove('tab-in');void v.offsetWidth;v.classList.add('tab-in')}else patch(v,V[S.tab]());
+ if(chg){v.innerHTML=V[S.tab]();trNode(v);v.dataset.tab=S.tab;v.classList.remove('tab-in');void v.offsetWidth;v.classList.add('tab-in')}else patch(v,V[S.tab]());
  head();syncTitle();initDrag();icRe()}
 async function togglePower(){const st=S.st;if(!st)return;const prev=st.enabled;st.enabled=!prev;render();
  try{await A('/enabled',{on:!prev});toast(!prev?'代理已启用':'代理已停用，全部直连');await loadState()}catch(e){st.enabled=prev;render();toast('✗ '+e.message,1)}}
@@ -437,7 +455,8 @@ function initDelegate(){const v=$('#view');
   }
   if((e=hit('[data-auto]'))){ev.stopPropagation();return act('/auto',{group:st.groups[+e.dataset.auto].name},'已恢复自动切换',e)}
   if((e=hit('[data-go]'))){goTab(e.dataset.go);return}
-  if((e=hit('[data-go-blk]'))){S.lgv='blk';goTab('lg');return}
+  if((e=hit('[data-go-blk]'))){S.bip='';S.lgv='blk';goTab('lg');return}
+  if((e=hit('[data-vblk]'))){ev.stopPropagation();return viewBlocks(e.dataset.vblk)}
   if((e=hit('[data-ndsort]'))){S.ndSort=LS.tl_ndsort=e.dataset.ndsort;return render()}
   if((e=hit('[data-ndok]'))){S.ndOk=!S.ndOk;LS.tl_ndok=S.ndOk?'1':'0';return render()}
   if((e=hit('[data-ndclr]'))){S.ndQ='';return render()}
@@ -486,6 +505,7 @@ function initDelegate(){const v=$('#view');
   if((e=hit('[data-gd]')))return act('/guest',{direct_only:!st.guest.direct_only},st.guest.direct_only?'已取消访客直连限制':'访客已限制为仅直连');
   if((e=hit('[data-th]'))){theme(e.dataset.th);return render()}
   if((e=hit('[data-ac]'))){accent(e.dataset.ac);return render()}
+  if((e=hit('[data-ln]'))){setLang(e.dataset.ln);return}
   if((e=hit('#iep'))){S.impEdit=1;e.classList.toggle('on');return}
   if((e=hit('#o_by'))||(e=hit('#o_bq'))||(e=hit('#o_kl'))){S.optEdit=1;e.classList.toggle('on');return}
   if((e=hit('#o_sq'))){S.optEdit=1;e.classList.toggle('on');$('#o_rates').style.display=e.classList.contains('on')?'':'none';return}
@@ -493,7 +513,7 @@ function initDelegate(){const v=$('#view');
   if((e=hit('#nf_on'))||(e=hit('[data-nf]'))){S.optEdit=1;e.classList.toggle('on');return}
   if((e=hit('#nf_save'))){const on=k=>!!document.querySelector(`[data-nf=${k}]`)?.classList.contains('on');S.optEdit=0;return act('/notify/save',{enabled:!!$('#nf_on')?.classList.contains('on'),url:$('#nf_url')?.value.trim()||'',on_error:on('err'),on_sub_fail:on('sub'),on_new_dev:on('dev'),on_update:on('upd')},'推送设置已保存',e)}
   if((e=hit('#nf_test'))){const r=await act('/notify/test',{url:$('#nf_url')?.value.trim()||''},null,e);if(r)toast(`✓ 已通过 ${r.provider} 发送测试通知`);return}
-  if((e=hit('#o_meas'))){const K=['dl_min','dl_base','dl_max','ul_min','ul_base','ul_max'];S.optEdit=1;$('#o_rates').style.display='';$('#o_ms').textContent='测速中（约 30 秒，期间网速会被占满）…';e.disabled=true;let r=null,em='';try{r=await A('/optimize/measure',{})}catch(x){em=x.message;toast('✗ '+em,1)}e.disabled=false;if(r&&r.suggest){K.forEach(k=>$('#q_'+k).value=r.suggest[k]);$('#o_ms').textContent=`实测 ↓${r.down_mbit} ↑${r.up_mbit} Mbit/s，已填入建议值（常用 = 实测 85%），确认后点「保存」。`}else $('#o_ms').textContent=em&&em.includes('内存')?'✗ '+em:'测速失败，请稍后再试';return}
+  if((e=hit('#o_meas'))){const K=['dl_min','dl_base','dl_max','ul_min','ul_base','ul_max'];S.optEdit=1;$('#o_rates').style.display='';$('#o_ms').textContent=trText('测速中（约 30 秒，期间网速会被占满）…');e.disabled=true;let r=null,em='';try{r=await A('/optimize/measure',{})}catch(x){em=x.message;toast('✗ '+em,1)}e.disabled=false;if(r&&r.suggest){K.forEach(k=>$('#q_'+k).value=r.suggest[k]);$('#o_ms').textContent=trText(`实测 ↓${r.down_mbit} ↑${r.up_mbit} Mbit/s，已填入建议值（常用 = 实测 85%），确认后点「保存」。`)}else $('#o_ms').textContent=trText(em&&em.includes('内存')?'✗ '+em:'测速失败，请稍后再试');return}
   if((e=hit('[data-ll]'))){S.optEdit=1;e.parentNode.querySelectorAll('button').forEach(x=>x.classList.toggle('on',x==e));return}
   if((e=hit('#d_save'))){const split=s=>(s||'').split(/[\n,，\s]+/).map(x=>x.trim()).filter(Boolean),ll=$('#d_ll .on')?.dataset.ll||'warn';S.optEdit=0;return act('/dns/save',{dns_cn:split($('#d_cn')?.value),dns_foreign:split($('#d_fg')?.value),log_level:ll},'DNS 与日志设置已保存',e)}
   if((e=hit('.sw[data-asw]'))){S.optEdit=1;e.classList.toggle('on');return}
@@ -511,7 +531,7 @@ function initDelegate(){const v=$('#view');
   else if(id=='hq'){S.hq=ev.target.value;clearTimeout(S.hqt);S.hqt=setTimeout(loadHist,400)}
   else if(ev.target.closest('#o_rates')||['o_ml','o_to','a_rt','a_wd','a_cn','a_bm','nf_url','d_cn','d_fg','w_int','w_hvy','w_fail','w_rec','w_hold','w_url'].includes(id))S.optEdit=1;
  });
- v.addEventListener('change',ev=>{if(ev.target.id=='hd'){S.hip=ev.target.value;loadHist()}});
+ v.addEventListener('change',ev=>{if(ev.target.id=='hd'){S.hip=ev.target.value;loadHist()}else if(ev.target.id=='bd'){S.bip=ev.target.value;upLog(true)}});
 }
 function bind2(){document.querySelectorAll('.sheet [data-qr]').forEach(e=>e.onclick=ev=>{ev.stopPropagation();quickRule(e.dataset.qr)})}
 function confirmSheet(t,msg,fn){sheet(`<h3>${esc(t)}</h3><p class="mut">${esc(msg)}</p><div class="btns"><button class="btn pri dan" id="cb">确定</button><button class="btn" id="cn">取消</button></div>`,m=>{m.querySelector('#cb').onclick=()=>{m.remove();fn()};m.querySelector('#cn').onclick=()=>m.remove()})}
@@ -524,7 +544,7 @@ function editGroup(gi){const nw=gi<0,g=nw?{name:'',type:'failover',members:[],fi
 <div class="fld"><label>手选成员 · 勾选加入，节点页拖动调序<span class="mut" id="gp"></span></label>${all.map(n=>`<label class="opt"><input type="checkbox" value="${esc(n)}" ${mem.includes(n)?'checked':''}>${esc(n)} <span class="tag gtg" style="display:none"></span></label>`).join('')}</div>
 <div class="btns"><button class="btn pri" id="ok">${nw?'创建':'保存'}</button>${nw?'':'<button class="btn dan" id="gd">删除组</button>'}<button class="btn" id="cn">取消</button></div>`,
  m=>{const q=s=>m.querySelector(s),sw=q('#gs');sw.onclick=()=>sw.classList.toggle('on');q('#cn').onclick=()=>m.remove();
-  const upd=()=>{const fi=nmRe(q('#gf').value),ex=nmRe(q('#gx').value);let n=0;m.querySelectorAll('label.opt').forEach(l=>{const c=l.querySelector('input'),t=l.querySelector('.gtg'),v=c.value,x=ex&&ex(v),a=!c.checked&&fi&&fi(v);t.style.display=x||a?'':'none';t.textContent=x?'已排除':'自动';t.className='tag gtg'+(x?' t-blk':'');if(!x&&(c.checked||a))n++});q('#gp').textContent=` · 实际成员 ${n} 个`};
+  const upd=()=>{const fi=nmRe(q('#gf').value),ex=nmRe(q('#gx').value);let n=0;m.querySelectorAll('label.opt').forEach(l=>{const c=l.querySelector('input'),t=l.querySelector('.gtg'),v=c.value,x=ex&&ex(v),a=!c.checked&&fi&&fi(v);t.style.display=x||a?'':'none';t.textContent=trText(x?'已排除':'自动');t.className='tag gtg'+(x?' t-blk':'');if(!x&&(c.checked||a))n++});q('#gp').textContent=trText(` · 实际成员 ${n} 个`)};
   q('#gf').oninput=q('#gx').oninput=upd;m.querySelectorAll('label.opt input').forEach(c=>c.onchange=upd);upd();
   if(q('#gd'))q('#gd').onclick=()=>confirmSheet('删除组「'+gl(g)+'」？','引用它的规则、设备、规则集需要先改到其他组，否则会拒绝删除。',()=>act('/group/delete',{name:g.name},'组已删除').then(r=>{if(r){m.remove();render()}}));
   q('#ok').onclick=e=>{const members=[...m.querySelectorAll('input:checked')].map(x=>x.value),filter=q('#gf').value.trim(),nn=q('#gn').value.trim();if(!nn){toast('请填写组名称',1);return}if(!members.length&&!filter){toast('请勾选成员，或填写只用名称含',1);return}
@@ -549,17 +569,17 @@ function diagSheet(){const devs=(S.cx?.devices||[]).filter(d=>d.ip);
 <div class="btns"><button class="btn pri" id="dg_go">开始诊断</button><button class="btn" id="dg_x">关闭</button></div><div id="dg_res"></div>`,m=>{
  m.querySelector('#dg_x').onclick=()=>m.remove();
  const run=async()=>{const h=m.querySelector('#dg_h').value.trim();if(!h)return toast('请先输入域名',1);
-  const b=m.querySelector('#dg_go');b.disabled=true;b.textContent='诊断中…';
+  const b=m.querySelector('#dg_go');b.disabled=true;b.textContent=trText('诊断中…');
   try{const r=await A('/diagnose',{host:h,src_ip:m.querySelector('#dg_s').value});
-   m.querySelector('#dg_res').innerHTML=`<div class="diag-box">
+   const dr=m.querySelector('#dg_res');dr.innerHTML=`<div class="diag-box">
     <div class="diag-row"><span>目标主机</span><span class="mono"><b>${esc(r.host)}</b></span></div>
     <div class="diag-row"><span>最终去向</span><div>${outTag(r.outbound)}${r.node?` <span class="mut">→</span> <b>${esc(r.node)}</b>`:''}</div></div>
     <div class="diag-row"><span>命中规则</span><span>${esc(r.rule)}</span></div>
     <div class="diag-row"><span>DNS 解析</span><span class="mono">${r.ips&&r.ips.length?esc(r.ips.slice(0,3).join(', '))+' ('+r.dns_ms+' ms)':r.dns_err?'<span style="color:var(--bad)">'+esc(r.dns_err)+'</span>':'—'}</span></div>
     <div class="diag-row"><span>内核直连绕过</span><span>${r.cn_bypass?'<span class="tag t-dir">是 · 绕过内核直发</span>':'<span class="mut">否</span>'}</span></div>
     ${r.custom_rs&&r.custom_rs.length?`<div class="mut" style="font-size:11.5px;margin-top:8px">提示：已启用 ${r.custom_rs.length} 个远程规则集（${esc(r.custom_rs.join('、'))}），若域名在规则集内将以内核实时匹配为准。</div>`:''}
-   </div>`;
-  }catch(e){toast('✗ '+e.message,1)}finally{b.disabled=false;b.textContent='开始诊断'}};
+   </div>`;trNode(dr);
+  }catch(e){toast('✗ '+e.message,1)}finally{b.disabled=false;b.textContent=trText('开始诊断')}};
  m.querySelector('#dg_go').onclick=run;m.querySelector('#dg_h').onkeydown=e=>{if(e.key=='Enter')run()};setTimeout(()=>m.querySelector('#dg_h').focus(),60)})}
 async function unlockSheet(name){const m=sheet(`<h3>解锁快检 · ${esc(name)}</h3><div id="ulk_b"><p class="mut sm2" style="padding:18px 0;text-align:center">正在经该节点探测 11 项 AI 与流媒体解锁状态…</p></div><div class="btns"><button class="btn" id="ulk_x">关闭</button></div>`,m=>{m.querySelector('#ulk_x').onclick=()=>m.remove()});
  try{const r=await A('/node/unlock',{node:name});if(!m.isConnected)return;
@@ -568,8 +588,8 @@ async function unlockSheet(name){const m=sheet(`<h3>解锁快检 · ${esc(name)}
   const eg=r.egress&&r.egress.ip?`出口 ${esc(r.egress.cc?r.egress.cc+' ':'')}${esc(r.egress.ip)}${r.egress.org?' · '+esc(r.egress.org):''} · `:'';
   const sec=(title,arr)=>arr.length?`<div class="ulk-sec">${title}</div>`+arr.map(x=>`<div class="ulk-row"><b>${esc(x.name)}</b><span class="tag ${cls[x.status]||''}">${esc(x.detail)}</span></div>`).join(''):'';
   const ai=items.filter(x=>x.group=='ai'),med=items.filter(x=>x.group!='ai');
-  m.querySelector('#ulk_b').innerHTML=`<div class="mut sm2" style="margin:-6px 0 8px">${eg}已解锁 ${okN} / ${items.length} 项</div>`+(ai.length?sec('AI 与搜索',ai)+sec('流媒体与影音',med):sec('检测结果',items))+'<p class="mut" style="font-size:11.5px;margin-top:10px">按需实时探测（4 并发限流），测完即释放，不占常驻内存。</p>';
- }catch(e){if(m.isConnected)m.querySelector('#ulk_b').innerHTML=`<div class="banner bad"><span>检测失败：${esc(e.message)}</span></div>`}}
+  const ub=m.querySelector('#ulk_b');ub.innerHTML=`<div class="mut sm2" style="margin:-6px 0 8px">${eg}已解锁 ${okN} / ${items.length} 项</div>`+(ai.length?sec('AI 与搜索',ai)+sec('流媒体与影音',med):sec('检测结果',items))+'<p class="mut" style="font-size:11.5px;margin-top:10px">按需实时探测（4 并发限流），测完即释放，不占常驻内存。</p>';trNode(ub);
+ }catch(e){if(m.isConnected){const ub=m.querySelector('#ulk_b');ub.innerHTML=`<div class="banner bad"><span>检测失败：${esc(e.message)}</span></div>`;trNode(ub)}}}
 function quickRule(dom){const st=S.st,opts=[['direct','以后直连'],...st.groups.map(g=>[g.name,'以后走 '+gl(g)]),['block','拒绝']];
  sheet(`<h3>快捷规则</h3><div class="mono" style="margin-bottom:10px;overflow-wrap:anywhere">${esc(dom)}</div>${opts.map(([o,n])=>`<button class="opt" style="width:100%" data-o="${esc(o)}">${esc(n)}</button>`).join('')}<p class="mut" style="font-size:11.5px;margin-top:8px">添加为「完整域名」规则，放在最前面，立即生效。</p>`,
  m=>m.querySelectorAll('[data-o]').forEach(b=>b.onclick=()=>{const isIP=/^[\d.]+$/.test(dom),r={name:'快捷：'+dom,outbound:b.dataset.o};if(isIP)r.ip_cidr=[dom+'/32'];else r.domain=[dom];
@@ -592,7 +612,7 @@ function ruleSheet(idx){const st=S.st,curList=S.rules||st.rules,edit=idx>=0&&cur
 <div class="btns"><button class="btn pri" id="ok">保存并生效</button><button class="btn" id="cn">取消</button></div>`,m=>{
  let typ=initTyp,out=initOut;const q=s=>m.querySelector(s),pinSw=q('#rpin');
  pinSw.onclick=()=>pinSw.classList.toggle('on');
- q('#rt').onchange=e=>{typ=e.target.value;const r=RT.find(x=>x[0]==typ);q('#rth').textContent=r[3];q('#rv').placeholder=r[2];if(orig&&orig[typ]?.length)q('#rv').value=orig[typ].join('\n')};
+ q('#rt').onchange=e=>{typ=e.target.value;const r=RT.find(x=>x[0]==typ);q('#rth').textContent=trText(r[3]);q('#rv').placeholder=trText(r[2]);if(orig&&orig[typ]?.length)q('#rv').value=orig[typ].join('\n')};
  m.querySelectorAll('#ro button').forEach(b=>b.onclick=()=>{out=b.dataset.v;m.querySelectorAll('#ro button').forEach(x=>x.classList.toggle('on',x==b))});
  q('#cn').onclick=()=>m.remove();
  q('#ok').onclick=e=>{let raw=q('#rv').value.split(/[\n,，\s]+/).map(s=>s.trim()).filter(Boolean),vals=raw;
@@ -633,6 +653,7 @@ const MQ=matchMedia('(prefers-color-scheme: dark)');
 function theme(t){if(t===undefined)t=document.documentElement.dataset.theme=='dark'?'light':'dark';S.theme=LS.tl_theme=t;document.documentElement.dataset.theme=t=='auto'?(MQ.matches?'dark':'light'):t}
 MQ.addEventListener&&MQ.addEventListener('change',()=>{if(S.theme=='auto'){theme('auto');render()}});
 function accent(a){S.accent=LS.tl_accent=a;document.documentElement.dataset.accent=a}
+function setLang(l){if(l===undefined)l=S.lang=='en'?'zh':'en';S.lang=LS.tl_lang=l=='en'?'en':'zh';document.documentElement.lang=S.lang=='en'?'en':'zh-CN';nav();const v=$('#view');if(v)v.dataset.tab='';if(S.st)render();else head()}
 function upLog(force){const b=$('#lgb');if(!b||S.tab!='lg'||document.querySelector('.mask'))return;if(!force&&(S.paused||busyScroll()))return void(S.pend=1);S.pend=0;patch(b,lgBody())}
 function busyScroll(){return S.touching||Date.now()-(S.lastScroll||0)<1500||(S.lgv!='dev'&&scrollY>240)}
 const MLMIN=30,MLMAX=120;
@@ -642,7 +663,7 @@ const ftm=t=>new Date(t*1e3).toLocaleString('zh-CN',{...tz,month:'2-digit',day:'
 function icNear(d,f){let b=0,bd=9;for(let i=0;i<d.n;i++){const x=Math.abs(d.x(i)-f);if(x<bd){bd=x;b=i}}return b}
 function icShow(el,f){const d=ICD[el.dataset.ic];if(!d||!d.n)return icHide();f=Math.max(0,Math.min(1,f));const i=icNear(d,f),x=d.x(i);
  let l=el.querySelector('.ich-l'),t=el.querySelector('.ich-t');if(!l){l=document.createElement('i');l.className='ich-l';t=document.createElement('div');t.className='ich-t';el.append(l,t)}
- l.style.left=(x*100)+'%';t.innerHTML=d.row(i);const w=el.clientWidth,tw=t.offsetWidth,px=x*w;t.style.left=Math.max(0,Math.min(w-tw,px>w/2?px-tw-8:px+8))+'px';S.ic={id:el.dataset.ic,f}}
+ l.style.left=(x*100)+'%';t.innerHTML=d.row(i);trNode(t);const w=el.clientWidth,tw=t.offsetWidth,px=x*w;t.style.left=Math.max(0,Math.min(w-tw,px>w/2?px-tw-8:px+8))+'px';S.ic={id:el.dataset.ic,f}}
 function icHide(){S.ic=null;document.querySelectorAll('.ich-l,.ich-t').forEach(e=>e.remove())}
 function icRe(){if(!S.ic)return;const el=document.querySelector(`.ich[data-ic="${S.ic.id}"]`);if(el)icShow(el,S.ic.f);else S.ic=null}
 (()=>{let td=null;const fx=(el,x)=>{const r=el.getBoundingClientRect();return (x-r.left)/(r.width||1)};
@@ -705,20 +726,20 @@ function autoCard(){const a=S.st.auto;if(!a)return'';const r=a.ranges,rc=S.st.wa
 <div class="set"><div>换走冷却时间${d(`需连续正常 ${rc} 次且过冷却，范围 ${r.switch_back_min[0]}–${r.switch_back_min[1]} 分钟`)}</div>${num('bm','switch_back_min','分钟')}</div>
 <div class="btns"><button class="btn pri" id="a_save">保存切换策略</button></div></div>`}
 async function loadMH(){if(S.tab!='ov'||Date.now()-(S.mhAt||0)<55e3)return;S.mhAt=Date.now();try{S.mh=await A('/memhist')}catch(e){}}
-async function loadState(){await loadMH();try{S.st=await A('/state');if(S.tab=='st'&&S.sub=='sys'&&Date.now()-(S.upAt||0)>9e3&&!document.querySelector('.mask'))await loadUp();if(document.querySelector('.mask')||S.dragging||S.icDrag||(S.optEdit&&S.tab=='st')||(S.impEdit&&S.tab=='sb'))head();else if(S.tab=='lg'&&busyScroll()){head();S.pend=1}else render();upHook()}catch(e){}}
+async function loadState(){await loadMH();try{S.st=await A('/state');if(S.lv&&S.st.sub_live!==undefined)S.lv.sub_live=S.st.sub_live;if(S.tab=='st'&&S.sub=='sys'&&Date.now()-(S.upAt||0)>9e3&&!document.querySelector('.mask'))await loadUp();if(document.querySelector('.mask')||S.dragging||S.icDrag||(S.optEdit&&S.tab=='st')||(S.impEdit&&S.tab=='sb'))head();else if(S.tab=='lg'&&busyScroll()){head();S.pend=1}else render();upHook()}catch(e){}}
 async function loadConns(){try{S.cx=await A('/conns');S.cx.conns=S.cx.conns||[];S.cx.devices=S.cx.devices||[];if(S.drawer&&!S.touching)upDrawer();if(document.querySelector('.mask'))return;if(S.tab=='dv'||S.tab=='ov'){if(!S.touching)render()}else if(S.tab=='lg')upLog()}catch(e){}}
-async function loadLive(){try{S.lv=await A('/live');if(S.st&&(S.lv.enabled!=S.st.enabled||S.lv.fallback!=S.st.fallback))loadState();head();const c=$('#chart');if(c){if(S.icDrag)S.chartDirty=1;else{c.innerHTML=chart();icRe()}}}catch(e){}}
+async function loadLive(){try{S.lv=await A('/live');if(S.st&&(S.lv.enabled!=S.st.enabled||S.lv.fallback!=S.st.fallback))loadState();head();const c=$('#chart');if(c){if(S.icDrag)S.chartDirty=1;else{c.innerHTML=chart();trNode(c);icRe()}}if(S.tab=='sb')upSubQuotas()}catch(e){}}
 function login(){if($('#login'))return;$('#view').innerHTML='';const m=sheet(`<div id="login"><div class="logo" style="justify-content:center;margin:6px 0 14px"><i></i>TinyLane</div><div class="fld"><label>路由器 root 密码（与 LuCI 相同）</label><input type="password" id="lp" autocomplete="current-password"></div><div class="btns"><button class="btn pri" id="lb">登录</button></div><p class="mut" id="lm" style="font-size:12px;margin-top:8px"></p></div>`,m=>{
- const go=async()=>{try{await A('/login',{password:m.querySelector('#lp').value});m.remove();start()}catch(e){m.querySelector('#lm').textContent=e.message}};m.querySelector('#lb').onclick=go;m.querySelector('#lp').onkeydown=e=>{if(e.key=='Enter')go()};setTimeout(()=>m.querySelector('#lp').focus(),50)});m.onclick=null}
+ const go=async()=>{try{await A('/login',{password:m.querySelector('#lp').value});m.remove();start()}catch(e){m.querySelector('#lm').textContent=trText(e.message)}};m.querySelector('#lb').onclick=go;m.querySelector('#lp').onkeydown=e=>{if(e.key=='Enter')go()};setTimeout(()=>m.querySelector('#lp').focus(),50)});m.onclick=null}
 let timers=[];
 addEventListener('scroll',()=>{S.lastScroll=Date.now();if(S.tab=='lg'&&S.pend&&scrollY<=240)setTimeout(()=>{if(!busyScroll())upLog(true)},1600)},{passive:true});
 addEventListener('touchstart',()=>{S.touching=1},{passive:true});addEventListener('touchend',()=>{S.touching=0;S.lastScroll=Date.now()},{passive:true});addEventListener('touchcancel',()=>{S.touching=0},{passive:true});
 setInterval(()=>{if(S.pend&&S.tab=='lg'&&!busyScroll()){S.pend=0;if(!document.querySelector('.mask'))render()}},1000);
-document.addEventListener('visibilitychange',()=>{if(!document.hidden&&S.st){loadLive();loadState();if(['ov','dv','lg'].includes(S.tab))loadConns()}});
+document.addEventListener('visibilitychange',()=>{if(!document.hidden&&S.st){loadLive();loadState();if(['ov','dv','lg'].includes(S.tab))loadConns();if(S.tab=='sb')syncSubQuota(false)}});
 async function start(){timers.forEach(clearInterval);await loadState();loadLive();loadConns();
  timers=[setInterval(()=>{if(!document.hidden)loadLive()},2000),setInterval(()=>{if(!document.hidden)loadState()},10000),setInterval(()=>{if(['ov','dv','lg'].includes(S.tab)&&!document.hidden)loadConns()},3000)]}
-$('#thm').onclick=()=>{theme();render()};$('#hsw').onclick=()=>togglePower();
-initDelegate();theme(S.theme);accent(S.accent);nav();
+$('#thm').onclick=()=>{theme();render()};$('#lng').onclick=()=>setLang();$('#hsw').onclick=()=>togglePower();
+initDelegate();theme(S.theme);accent(S.accent);document.documentElement.lang=S.lang=='en'?'en':'zh-CN';nav();head();
 (async()=>{const m=/(?:^#|&)sid=([0-9a-f]{32})/.exec(location.hash);if(m)history.replaceState(null,'',location.pathname+location.search);let s={};try{s=await A('/session')}catch(e){}
  if(!s.authed&&m){try{await A('/luci-login',{sid:m[1]});s.authed=true}catch(e){}}
  s.authed?start():login()})();
@@ -761,7 +782,7 @@ function openUp(mode){const u=S.up;if(!u)return;if(document.getElementById('ups'
  const view=()=>mode=='offer'&&u.newer&&!u.job&&!u.trial?'offer':'prog';
  if(view()=='offer')A('/update/seen',{ver:u.latest.ver}).catch(()=>{});
  const m=sheet(`<div class="grab"></div><div id="ups"></div>`,m=>{const box=m.querySelector('#ups');let tm=null,stop=0;
-  const draw=()=>{const u=S.up;const v=mode=='offer'&&u.newer&&!u.job&&!u.trial?'offer':'prog';box.innerHTML=v=='offer'?upOffer(u):upProg(u);box.dataset.v=v;bindUp(m,box);
+  const draw=()=>{const u=S.up;const v=mode=='offer'&&u.newer&&!u.job&&!u.trial?'offer':'prog';box.innerHTML=v=='offer'?upOffer(u):upProg(u);trNode(box);box.dataset.v=v;bindUp(m,box);
    const res=box.querySelector('.up-res');if(v=='prog'&&!res&&!stop){clearTimeout(tm);tm=setTimeout(async()=>{if(!m.isConnected)return;await loadUp();if(S.up&&!S.up.job&&!S.up.trial&&!S.up.result)S.up.job={phase:'restart',start:0};draw()},1000)}
    if(res&&S.upOff===0&&S.up.result&&S.up.result.t)loadState()};
   m.upDraw=d=>{mode=d||mode;draw()};m.onclick=e=>{if(e.target!==m)return;stop=1;clearTimeout(tm);if(box.querySelector('[data-uo=ack]'))A('/update/ack',{}).catch(()=>{});else if(box.dataset.v=='prog')toast('更新在后台继续');m.remove()};draw()});

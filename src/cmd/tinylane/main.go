@@ -22,6 +22,7 @@ import (
 	"time"
 
 	box "github.com/sagernet/sing-box"
+	"github.com/sagernet/sing-box/common/trafficcontrol"
 	C "github.com/sagernet/sing-box/constant"
 	"github.com/sagernet/sing-box/include"
 	"github.com/sagernet/sing-box/option"
@@ -29,7 +30,7 @@ import (
 	"github.com/sagernet/sing/service"
 )
 
-const tlVersion = "0.5.0-rc7"
+const tlVersion = "0.5.0-rc8"
 
 func usage() {
 	fmt.Fprintf(os.Stderr, `tinylane %s (sing-box %s)
@@ -109,7 +110,10 @@ func readSB(ctx context.Context, path string) (option.Options, error) {
 	return sbjson.UnmarshalExtendedContext[option.Options](ctx, data)
 }
 
-var rdnsOnce sync.Once
+var (
+	rdnsOnce sync.Once
+	rdnsTbl  *rdnsTable
+)
 
 func cmdRun(args []string, checkOnly bool) error {
 	fs := flag.NewFlagSet("run", flag.ExitOnError)
@@ -147,16 +151,18 @@ func cmdRun(args []string, checkOnly bool) error {
 		// 256 MB 路由器：更积极地 GC
 		runtimeDebug.SetGCPercent(50)
 		startMemLimitWatch(filepath.Dir(*cfg)) // M9：上限来自设置（runDir/memlimit），缺省 40 MB
-		rdnsOnce.Do(func() { startRdns() }) // M6d：DNS 反查表（SIGHUP 重载时保留）
+		rdnsOnce.Do(func() { rdnsTbl = startRdns() }) // M6d：DNS 反查表（SIGHUP 重载时保留）
 		if err := instance.Start(); err != nil {
 			instance.Close()
 			cancel()
 			return fmt.Errorf("启动失败: %w", err)
 		}
+		detachTraffic := rdnsTbl.attachTraffic(ctx, service.PtrFromContext[trafficcontrol.Manager](ctx))
 		sig := make(chan os.Signal, 1)
 		signal.Notify(sig, syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP)
 		s := <-sig
 		signal.Stop(sig)
+		detachTraffic()
 		done := make(chan struct{})
 		go func() { instance.Close(); close(done) }()
 		select {

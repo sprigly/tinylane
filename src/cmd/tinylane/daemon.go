@@ -117,6 +117,7 @@ func cmdDaemon(args []string) error {
 	}
 	d.setConfig(c)
 	go d.applySQM(c, true)
+	go d.ensureDnsmasqClientSubnet()
 	d.killStaleCore()
 
 	go d.memHistLoop()
@@ -1002,6 +1003,42 @@ func procRSS(pid int) int64 {
 	return 0
 }
 
+// ensureDnsmasqClientSubnet：OTA 升级后若 dnsmasq 正在指向本机 1053 端口，自动补齐 addsubnet=32 与 nonegcache=1，
+// 让内核按设备统计 DNS 广告拦截（已配置时零开销直接返回，不重启 dnsmasq）。
+func (d *Daemon) ensureDnsmasqClientSubnet() {
+	c := d.conf()
+	if c == nil || !c.Enabled || c.DNSPort <= 0 {
+		return
+	}
+	if _, err := exec.LookPath("uci"); err != nil {
+		return
+	}
+	uciGet := func(k string) string {
+		ctx, cancel := context.WithTimeout(d.ctx, 2*time.Second)
+		defer cancel()
+		b, err := exec.CommandContext(ctx, "uci", "-q", "get", k).Output()
+		if err != nil {
+			return ""
+		}
+		return strings.TrimSpace(string(b))
+	}
+	want := fmt.Sprintf("127.0.0.1#%d", c.DNSPort)
+	if uciGet("dhcp.@dnsmasq[0].server") != want {
+		return
+	}
+	if uciGet("dhcp.@dnsmasq[0].addsubnet") == "32" && uciGet("dhcp.@dnsmasq[0].nonegcache") == "1" {
+		return
+	}
+	ctx, cancel := context.WithTimeout(d.ctx, 10*time.Second)
+	defer cancel()
+	_ = exec.CommandContext(ctx, "uci", "set", "dhcp.@dnsmasq[0].addsubnet=32").Run()
+	_ = exec.CommandContext(ctx, "uci", "set", "dhcp.@dnsmasq[0].nonegcache=1").Run()
+	_ = exec.CommandContext(ctx, "uci", "commit", "dhcp").Run()
+	if exec.CommandContext(ctx, "/etc/init.d/dnsmasq", "restart").Run() == nil {
+		d.events.add("system", "已开启 dnsmasq 单设备来源识别（支持按设备统计广告拦截）")
+	}
+}
+
 // migrateOnStart：M6d 及更早的配置（禁止出口 / 出口标签）→ M7 通用组规则。只在需要时写一次，原文件存 .prev。
 func (d *Daemon) migrateOnStart() []string {
 	raw, err := os.ReadFile(d.cfgPath)
@@ -1013,6 +1050,18 @@ func (d *Daemon) migrateOnStart() []string {
 		return nil
 	}
 	changed, notes := migrateM7(m)
+	// 自动将已归档停更的 lyc8503 去广告源迁移至活跃日更的 adblockfilters
+	if list, ok := m["rule_sets"].([]any); ok {
+		const oldAds = "https://raw.githubusercontent.com/lyc8503/sing-box-rules/rule-set-geosite/geosite-category-ads-all.srs"
+		const newAds = "https://raw.githubusercontent.com/217heidai/adblockfilters/main/rules/adblocksingbox.srs"
+		for _, item := range list {
+			if rm, ok := item.(map[string]any); ok && rm["url"] == oldAds {
+				rm["url"] = newAds
+				changed = true
+				notes = append(notes, "已将停更的 lyc8503 去广告源自动切换为每日更新的 adblockfilters")
+			}
+		}
+	}
 	if !changed {
 		return nil
 	}

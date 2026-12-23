@@ -211,6 +211,8 @@ func buildSingBox(c *Config) (M, error) {
 	dnsServers := []any{dnsServer(tagDNSCN, c.DNS.CN[0], "")}
 	dnsServers = append(dnsServers, dnsServer(tagDNSRem, c.DNS.Foreign[0], c.DNS.Detour))
 	var dnsRules []any
+	// 剥离 dnsmasq addsubnet=32 附带的局域网 EDNS0 Client Subnet：既能按设备统计广告拦截，又不泄露内网 IP、不分裂内核 DNS 缓存
+	dnsRules = append(dnsRules, M{"action": "route-options", "remove_client_subnet": true})
 	// IPv6 第一版不处理：AAAA 直接回空
 	dnsRules = append(dnsRules, M{"query_type": []string{"AAAA"}, "action": "predefined", "rcode": "NOERROR"})
 	dnsRules = append(dnsRules, M{"domain_suffix": []string{"lan", "local", "localhost"}, "action": "route", "server": tagDNSCN})

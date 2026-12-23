@@ -5,6 +5,7 @@ package main
 
 import (
 	"bufio"
+	"context"
 	"encoding/json"
 	"net"
 	"os"
@@ -13,6 +14,8 @@ import (
 	"time"
 
 	mDNS "github.com/miekg/dns"
+	"github.com/sagernet/sing-box/common/trafficcontrol"
+	C "github.com/sagernet/sing-box/constant"
 	sbdns "github.com/sagernet/sing-box/dns"
 )
 
@@ -21,19 +24,21 @@ const (
 	rdnsMax      = 4096
 	rdnsGrace    = 120 // 秒：TTL 到了之后再留一会儿（设备自己也会缓存）
 	rdnsMinTT    = 60
-	dnsBlockCap  = 200 // 最多保留最近 200 个被 DNS 拦截的去重域名（约 12 KB 内存）
+	dnsBlockCap  = 240 // 最多保留最近 240 条按「域名+设备」去重的 DNS 拦截记录（约 16 KB 内存）
 )
 
 type dnsBlockEnt struct {
 	Domain string `json:"d"`
+	Src    string `json:"s,omitempty"` // 来源设备 LAN IP（来自 dnsmasq addsubnet=32）
 	Last   int64  `json:"t"`
 	Count  int    `json:"n"`
 }
 
 type dnsBlockSnap struct {
-	Total  int64         `json:"total"`
-	Unique int           `json:"unique"`
-	Items  []dnsBlockEnt `json:"items"`
+	Total  int64            `json:"total"`
+	Unique int              `json:"unique"`
+	ByIP   map[string]int64 `json:"by_ip,omitempty"`
+	Items  []dnsBlockEnt    `json:"items"`
 }
 
 type rdnsEnt struct {
@@ -49,14 +54,28 @@ type rdnsTable struct {
 	cap  int
 	now  func() int64
 
-	// DNS 广告拦截统计（按北京时间自然日清零，固定上限 200 域名，~12 KB 内存）
+	// DNS 广告拦截统计（按北京时间自然日清零，按「域名+设备」去重上限 240 条，~16 KB 内存）
 	bDay   string
 	bTotal int64
+	bByIP  map[string]int64
 	bList  []dnsBlockEnt
+
+	// 按代理节点统计的实时累计流量（跨 SIGHUP 重载保持单调，供订阅实时累加与校准）
+	outMu     sync.Mutex
+	outClosed map[string][2]int64
+	outHigh   map[string][2]int64
+	outTM     *trafficcontrol.Manager
 }
 
 func newRdnsTable(n int) *rdnsTable {
-	return &rdnsTable{m: make(map[uint32]rdnsEnt, 256), cap: n, now: func() int64 { return time.Now().Unix() }}
+	return &rdnsTable{
+		m:         make(map[uint32]rdnsEnt, 256),
+		cap:       n,
+		now:       func() int64 { return time.Now().Unix() },
+		bByIP:     map[string]int64{},
+		outClosed: map[string][2]int64{},
+		outHigh:   map[string][2]int64{},
+	}
 }
 
 func (t *rdnsTable) add(ip uint32, name string, ttl uint32) {
@@ -130,22 +149,35 @@ func (t *rdnsTable) resetDayLocked(ts int64) {
 	if t.bDay != day {
 		t.bDay = day
 		t.bTotal = 0
+		t.bByIP = map[string]int64{}
 		t.bList = t.bList[:0]
 	}
 }
 
-func (t *rdnsTable) onDNSBlock(dom string) {
+func (t *rdnsTable) onDNSBlock(dom, src string) {
 	dom = strings.ToLower(strings.TrimSuffix(strings.TrimSpace(dom), "."))
 	if dom == "" || len(dom) > 253 {
 		return
+	}
+	src = strings.TrimSpace(src)
+	if len(src) > 45 {
+		src = ""
 	}
 	ts := t.now()
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	t.resetDayLocked(ts)
 	t.bTotal++
+	if src != "" {
+		if t.bByIP == nil {
+			t.bByIP = map[string]int64{}
+		}
+		if len(t.bByIP) < 256 || t.bByIP[src] > 0 {
+			t.bByIP[src]++
+		}
+	}
 	for i := range t.bList {
-		if t.bList[i].Domain == dom {
+		if t.bList[i].Domain == dom && t.bList[i].Src == src {
 			e := t.bList[i]
 			e.Last = ts
 			e.Count++
@@ -158,7 +190,7 @@ func (t *rdnsTable) onDNSBlock(dom string) {
 		t.bList = append(t.bList, dnsBlockEnt{})
 	}
 	copy(t.bList[1:], t.bList[:len(t.bList)-1])
-	t.bList[0] = dnsBlockEnt{Domain: dom, Last: ts, Count: 1}
+	t.bList[0] = dnsBlockEnt{Domain: dom, Src: src, Last: ts, Count: 1}
 }
 
 func (t *rdnsTable) blockSnap() dnsBlockSnap {
@@ -168,7 +200,18 @@ func (t *rdnsTable) blockSnap() dnsBlockSnap {
 	t.resetDayLocked(ts)
 	cp := make([]dnsBlockEnt, len(t.bList))
 	copy(cp, t.bList)
-	return dnsBlockSnap{Total: t.bTotal, Unique: len(cp), Items: cp}
+	doms := make(map[string]struct{}, len(cp))
+	for _, e := range cp {
+		doms[e.Domain] = struct{}{}
+	}
+	var by map[string]int64
+	if len(t.bByIP) > 0 {
+		by = make(map[string]int64, len(t.bByIP))
+		for k, v := range t.bByIP {
+			by[k] = v
+		}
+	}
+	return dnsBlockSnap{Total: t.bTotal, Unique: len(doms), ByIP: by, Items: cp}
 }
 
 func (t *rdnsTable) clearBlocks() {
@@ -177,7 +220,157 @@ func (t *rdnsTable) clearBlocks() {
 	defer t.mu.Unlock()
 	t.bDay = time.Unix(ts, 0).In(cst).Format("2006-01-02")
 	t.bTotal = 0
+	t.bByIP = map[string]int64{}
 	t.bList = t.bList[:0]
+}
+
+func trackableOutbound(out, typ string) bool {
+	return typ != C.TypeDNS && out != "" && out != "direct" && out != "block" && out != probeTag
+}
+
+func (t *rdnsTable) addClosedOut(tag string, up, dn int64) {
+	if tag == "" || (up <= 0 && dn <= 0) {
+		return
+	}
+	t.outMu.Lock()
+	cur := t.outClosed[tag]
+	t.outClosed[tag] = [2]int64{cur[0] + up, cur[1] + dn}
+	t.outMu.Unlock()
+}
+
+// attachTraffic：挂载 sing-box 内置 trafficcontrol.Manager，监听连接关闭事件并叠加活跃连接实时字节；
+// 零额外连接包装器、零内核补丁，SIGHUP 重载前调用返回的 detach 把活跃字节无损折算进 outClosed。
+func (t *rdnsTable) attachTraffic(ctx context.Context, tm *trafficcontrol.Manager) func() {
+	if t == nil || tm == nil {
+		return func() {}
+	}
+	t.outMu.Lock()
+	t.outTM = tm
+	t.outMu.Unlock()
+	sub, done, err := tm.SubscribeEvents()
+	stopped := make(chan struct{})
+	consume := func(ev trafficcontrol.ConnectionEvent) {
+		if ev.Type != trafficcontrol.ConnectionEventClosed || ev.Metadata == nil {
+			return
+		}
+		md := ev.Metadata
+		if !trackableOutbound(md.Outbound, md.OutboundType) {
+			return
+		}
+		var up, dn int64
+		if md.Upload != nil {
+			up = md.Upload.Load()
+		}
+		if md.Download != nil {
+			dn = md.Download.Load()
+		}
+		t.addClosedOut(md.Outbound, up, dn)
+	}
+	if err == nil {
+		go func() {
+			defer close(stopped)
+			for {
+				select {
+				case <-done:
+					return
+				case <-ctx.Done():
+					return
+				case ev := <-sub:
+					consume(ev)
+				}
+			}
+		}()
+	} else {
+		close(stopped)
+	}
+	var once sync.Once
+	return func() {
+		once.Do(func() {
+			if err == nil {
+				tm.UnSubscribeEvents(sub)
+				<-stopped
+			drain:
+				for {
+					select {
+					case ev := <-sub:
+						consume(ev)
+					default:
+						break drain
+					}
+				}
+			}
+			t.outMu.Lock()
+			for _, md := range tm.Connections() {
+				if md == nil || !trackableOutbound(md.Outbound, md.OutboundType) {
+					continue
+				}
+				var up, dn int64
+				if md.Upload != nil {
+					up = md.Upload.Load()
+				}
+				if md.Download != nil {
+					dn = md.Download.Load()
+				}
+				if up > 0 || dn > 0 {
+					cur := t.outClosed[md.Outbound]
+					t.outClosed[md.Outbound] = [2]int64{cur[0] + up, cur[1] + dn}
+				}
+			}
+			for tag, h := range t.outHigh {
+				cur := t.outClosed[tag]
+				t.outClosed[tag] = [2]int64{max64(cur[0], h[0]), max64(cur[1], h[1])}
+			}
+			if t.outTM == tm {
+				t.outTM = nil
+			}
+			t.outMu.Unlock()
+		})
+	}
+}
+
+func (t *rdnsTable) outTrafficSnap() map[string][2]int64 {
+	t.outMu.Lock()
+	defer t.outMu.Unlock()
+	out := make(map[string][2]int64, len(t.outClosed)+len(t.outHigh))
+	for tag, v := range t.outClosed {
+		out[tag] = v
+	}
+	if t.outTM != nil {
+		for _, md := range t.outTM.Connections() {
+			if md == nil || !trackableOutbound(md.Outbound, md.OutboundType) {
+				continue
+			}
+			var up, dn int64
+			if md.Upload != nil {
+				up = md.Upload.Load()
+			}
+			if md.Download != nil {
+				dn = md.Download.Load()
+			}
+			if up > 0 || dn > 0 {
+				cur := out[md.Outbound]
+				out[md.Outbound] = [2]int64{cur[0] + up, cur[1] + dn}
+			}
+		}
+	}
+	for tag, v := range out {
+		if h, ok := t.outHigh[tag]; ok {
+			if v[0] < h[0] {
+				v[0] = h[0]
+			}
+			if v[1] < h[1] {
+				v[1] = h[1]
+			}
+		}
+		t.outHigh[tag] = v
+		out[tag] = v
+	}
+	for tag, h := range t.outHigh {
+		if _, ok := out[tag]; !ok {
+			out[tag] = h
+		}
+	}
+	return out
 }
 
 func (t *rdnsTable) serve(l net.Listener) {
@@ -207,6 +400,13 @@ func (t *rdnsTable) serve(l net.Listener) {
 				if ln == "!BLOCKS_CLEAR" {
 					t.clearBlocks()
 					w.WriteString("OK\n")
+					w.Flush()
+					return
+				}
+				if ln == "!OUT_TRAFFIC" {
+					b, _ := json.Marshal(t.outTrafficSnap())
+					w.Write(b)
+					w.WriteByte('\n')
 					w.Flush()
 					return
 				}
@@ -254,6 +454,29 @@ func rdnsBlocksClear(sock string) {
 	defer c.Close()
 	c.SetDeadline(time.Now().Add(1500 * time.Millisecond))
 	c.Write([]byte("!BLOCKS_CLEAR\n"))
+}
+
+// rdnsOutTraffic：读取内核按节点名累计的实时 [up, down] 字节。通信失败返回 nil（区分于合法空表）。
+func rdnsOutTraffic(sock string) map[string][2]int64 {
+	c, err := net.DialTimeout("unix", sock, 600*time.Millisecond)
+	if err != nil {
+		return nil
+	}
+	defer c.Close()
+	c.SetDeadline(time.Now().Add(1500 * time.Millisecond))
+	if _, err := c.Write([]byte("!OUT_TRAFFIC\n")); err != nil {
+		return nil
+	}
+	sc := bufio.NewScanner(c)
+	sc.Buffer(make([]byte, 4096), 256*1024)
+	if !sc.Scan() {
+		return nil
+	}
+	out := map[string][2]int64{}
+	if err := json.Unmarshal(sc.Bytes(), &out); err != nil {
+		return nil
+	}
+	return out
 }
 
 // startRdns：在当前工作目录建 rdns.sock（0600）。失败只是没有域名，不影响内核。
