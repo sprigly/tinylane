@@ -17,3 +17,6 @@ web/*.m*-backup
 files/m1-backup-*
 *.prev
 *.tmp
+
+__pycache__/
+*.pyc
