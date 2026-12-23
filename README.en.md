@@ -1,209 +1,142 @@
-<div align="right">
-  <a href="README.md">简体中文</a> &nbsp;|&nbsp; <b>English</b>
-</div>
-
-<br />
-
 <div align="center">
-  <img src="docs/logo.png" width="116" alt="TinyLane Logo" />
-  <h1>TinyLane</h1>
-  <p><b>Whole-home transparent proxy for 128–256 MB OpenWrt routers</b></p>
-  <p>One binary = trimmed sing-box core + supervisor daemon + 52 KB mobile web panel</p>
 
-  <p>
-    <a href="https://github.com/sprigly/tinylane/releases">
-      <img src="https://img.shields.io/github/v/release/sprigly/tinylane?style=flat-square&label=Release&color=0A84FF" alt="Release" />
-    </a>
-    <a href="https://github.com/sprigly/tinylane/actions/workflows/ci.yml">
-      <img src="https://img.shields.io/github/actions/workflow/status/sprigly/tinylane/ci.yml?branch=main&style=flat-square&label=CI" alt="CI" />
-    </a>
-    <a href="LICENSE">
-      <img src="https://img.shields.io/badge/License-GPL--3.0-34C759?style=flat-square" alt="License" />
-    </a>
-    <img src="https://img.shields.io/badge/OpenWrt-25.12-00B5E2?style=flat-square&logo=openwrt&logoColor=white" alt="OpenWrt" />
-    <img src="https://img.shields.io/badge/Arch-linux%2Farm64-5856D6?style=flat-square" alt="Arch" />
-    <img src="https://img.shields.io/badge/sing--box-1.14.4-FF9500?style=flat-square" alt="sing-box" />
-  </p>
+<img src="docs/logo.png" alt="TinyLane Logo" width="120" />
 
-  <p>
-    <a href="#highlights">Highlights</a> &nbsp;·&nbsp;
-    <a href="#architecture--minimal-memory">Architecture</a> &nbsp;·&nbsp;
-    <a href="#features">Features</a> &nbsp;·&nbsp;
-    <a href="#quick-install">Quick Install</a> &nbsp;·&nbsp;
-    <a href="#building">Building</a> &nbsp;·&nbsp;
-    <a href="CHANGELOG.md">Changelog</a>
-  </p>
+# TinyLane
+
+**Whole-home transparent proxy for small routers — one binary, install and go.**
+
+A **single-binary**, **minimal-RAM-first** transparent proxy and router manager built for **128–256 MB OpenWrt routers** — bundling a trimmed sing-box core, supervisor daemon, failover watchdog, and a 52 KB mobile web panel in one executable.
+
+[![OpenWrt 25.12](https://img.shields.io/badge/OpenWrt-25.12-00B5E2?logo=openwrt&logoColor=white)](https://github.com/sprigly/tinylane/releases)
+[![sing-box 1.14.4](https://img.shields.io/badge/sing--box-1.14.4-F05138)](src/include/registry.go)
+[![Arch arm64](https://img.shields.io/badge/Arch-linux%2Farm64-5856D6)](#3-installation--building-from-source)
+[![CI](https://img.shields.io/github/actions/workflow/status/sprigly/tinylane/ci.yml?branch=main&label=CI)](https://github.com/sprigly/tinylane/actions/workflows/ci.yml)
+[![License: GPL-3.0](https://img.shields.io/badge/License-GPL--3.0-16A34A)](LICENSE)
+[![GitHub Release](https://img.shields.io/github/v/release/sprigly/tinylane?color=6366F1)](https://github.com/sprigly/tinylane/releases)
+
+[中文](README.md) | **English**
+
+<br />
+
+<img src="docs/screenshots/preview-1.png" alt="TinyLane Overview, Nodes and Devices" width="860" />
+
 </div>
-
-<br />
-
-<div align="center">
-  <img src="docs/screenshots/preview-1.png" width="760" alt="Overview · Nodes · Devices" />
-  <br />
-  <sub>Overview charts · Nodes &amp; failover · Per-device controls (demo data; panel UI is currently Chinese only)</sub>
-</div>
-
-<br />
-
-<details>
-  <summary><b>More screenshots (Subscriptions · Rules · Settings)</b></summary>
-  <p align="center">
-    <br />
-    <img src="docs/screenshots/preview-2.png" width="760" alt="Subscriptions · Rules · Settings" />
-  </p>
-</details>
-
-<br />
 
 ---
 
-## Highlights
+## Table of Contents
+
+- [Screenshots](#screenshots)
+- [1. Problems TinyLane Solves](#1-problems-tinylane-solves)
+- [2. Why TinyLane? Key Advantages](#2-why-tinylane-key-advantages)
+- [3. Installation & Building from Source](#3-installation--building-from-source)
+- [4. Feature Overview](#4-feature-overview)
+  - [4.1 Three Routing Modes & Master Switch](#41-three-routing-modes--master-switch)
+  - [4.2 Subscriptions, Protocols, Auto Exit Detection & Dynamic Groups](#42-subscriptions-protocols-auto-exit-detection--dynamic-groups)
+  - [4.3 Dual-Layer Watchdog, Fast Failover & Kill Switch](#43-dual-layer-watchdog-fast-failover--kill-switch)
+  - [4.4 Custom Rules, Remote Rule Sets & Kernel-Level China Bypass](#44-custom-rules-remote-rule-sets--kernel-level-china-bypass)
+  - [4.5 Three-State Device Presence, Per-Device Routing & Guest Control](#45-three-state-device-presence-per-device-routing--guest-control)
+  - [4.6 Live Connections, 24 h History & 48 h Interactive Charts](#46-live-connections-24-h-history--48-h-interactive-charts)
+  - [4.7 Optional Enhancements: cake-autorate & Guest Wi-Fi](#47-optional-enhancements-cake-autorate--guest-wi-fi)
+  - [4.8 Signed GitHub Release Updates with Auto-Rollback](#48-signed-github-release-updates-with-auto-rollback)
+- [5. Architecture, Storage Layout & Security Design](#5-architecture-storage-layout--security-design)
+- [6. CLI Commands & Uninstall Reference](#6-cli-commands--uninstall-reference)
+- [7. FAQ & Known Limitations](#7-faq--known-limitations)
+- [8. Repository Layout & License](#8-repository-layout--license)
+
+---
+
+## Screenshots
+
+> Mobile-first UI previews rendered with synthetic demo data (the panel UI is currently Chinese only):
 
 <table>
   <tr>
-    <td width="50%" valign="top">
-      <h3>🪶 Built for Minimal RAM</h3>
-      Trimmed protocol registry + kernel-level China IP bypass + Go <code>GOMEMLIMIT</code> soft caps.<br />
-      Observed on Xiaomi AX3000T (256 MB): core <b>~35 MB</b>, panel daemon <b>20–28 MB</b>, free RAM <b>77–93 MB</b>.
-    </td>
-    <td width="50%" valign="top">
-      <h3>⚡ Fast Failover Without Flapping</h3>
-      Dual latency + throughput watchdog with <b>15 s fast retesting</b>, core timeout-burst triggers, ISP outage detection, and per-group <b>kill switch</b>.
+    <td align="center">
+      <img src="docs/screenshots/preview-1.png" alt="Overview, Nodes and Devices" width="840" /><br />
+      <sub><b>Overview (live throughput &amp; 48 h charts) · Nodes &amp; failover · Per-device presence &amp; traffic</b></sub>
     </td>
   </tr>
   <tr>
-    <td width="50%" valign="top">
-      <h3>🛡️ Lockout-Proof Safety Net</h3>
-      Two-process isolation with automatic direct fallback on repeated crashes, compile-time baked management bypasses, <b>5-min safe trial run</b>, and <b>90-sec raw editor rollback</b>.
-    </td>
-    <td width="50%" valign="top">
-      <h3>🔄 Signed Self-Checking OTA</h3>
-      Reproducible builds + offline Ed25519 signatures. One-tap updates back up the previous binary &amp; config, run a <b>3-min, 5-point self-check</b> (incl. <code>wg0</code>), and roll back automatically on failure.
-    </td>
-  </tr>
-</table>
-
-> [!NOTE]
-> Memory readings come from the author's daily home usage on one Xiaomi AX3000T (OpenWrt 25.12, 256 MB RAM). Sustained high-concurrency stress tests and side-by-side OpenClash benchmarks have not been run yet.
-
----
-
-## Architecture & Minimal Memory
-
-```mermaid
-flowchart LR
-  LAN["LAN Devices<br/>Phones / Laptops / TVs / Guests"] --> NFT["nftables (prerouting)"]
-  NFT -- "China IPs (@cn4) / Mgmt / Guests" --> DIRECT["Kernel Direct Forward<br/>Bypasses proxy core"]
-  NFT -- "Other Traffic (TProxy)" --> CORE["Trimmed sing-box Core<br/>GOMEMLIMIT 40 MB · OOM -800"]
-  CORE -. "DNS tap / clash_api" .-> DAEMON["TinyLane Daemon<br/>52 KB UI · Watchdog · conntrack · OTA<br/>GOMEMLIMIT 24 MB · OOM -500"]
-  DIRECT -. "nf_conntrack polling" .-> DAEMON
-```
-
-| Optimization | How it works |
-| :--- | :--- |
-| **Trimmed binary** | [`src/include/registry.go`](src/include/registry.go) registers only needed protocols to minimize size & RAM |
-| **Zero-core overhead for CN** | In rule mode, `geoip-cn.srs` compiles into nftables `@cn4` so domestic flows skip sing-box entirely |
-| **Two processes + soft caps** | Core defaults to 40 MB `GOMEMLIMIT` (hot-tunable 30–120 MB without restart), daemon 24 MB; refuses speed tests when free RAM < 40 MB |
-| **Zero flash wear** | Live connections, 24 h history, device traffic and 48 h memory/latency charts stay strictly in RAM / tmpfs ring buffers |
-| **Zero-CDN embedded UI** | Mobile-first HTML/CSS/JS + icons gzip down to **~52 KB**, embedded directly inside the binary |
-
----
-
-## Features
-
-### 1. Routing & Per-Device Modes
-
-**Global modes** (hot-switch from the top bar):
-
-| Mode | Behavior |
-| :--- | :--- |
-| **Rule** *(default)* | China sites & IPs go kernel-direct; everything else follows rules |
-| **Global proxy** | All traffic via main group, except `Pinned` rules |
-| **Global direct** | Proxy idle; behaves like a plain router |
-| **Proxy switch off** | Withdraws TProxy & DNS takeover while the panel stays reachable |
-
-**Per-device modes** (static DHCP lease recommended; custom rules always take priority):
-
-| Device Mode | Behavior |
-| :--- | :--- |
-| **Follow global** | Follows the global mode above |
-| **CN direct · abroad via group** | China stays kernel-direct; foreign traffic routes to a chosen group (e.g. phone → US, laptop → JP) |
-| **All via group (incl. CN)** | All traffic from this device uses the chosen group |
-| **Global proxy / direct** | Force main group or force direct |
-| **Guest** | Direct only; optional "treat new devices as guests" |
-
-### 2. Full Capability Matrix
-
-<table>
-  <tr>
-    <td width="50%" valign="top">
-      <h4>🌐 Subscriptions, Nodes &amp; Groups</h4>
-      <ul>
-        <li><b>Protocols</b>: <code>Hysteria2</code> (auto MTU fix), <code>VLESS</code> (Reality / WS / gRPC / HTTPUpgrade), <code>VMess</code>, <code>Trojan</code>, <code>Shadowsocks</code>, <code>TUIC</code>, <code>AnyTLS</code></li>
-        <li><b>Subscriptions</b>: Clash / mihomo YAML, sing-box JSON, Base64 / plain links; previews diffs before applying, filters fake traffic/expiry entries, preserves manual nodes</li>
-        <li><b>Dynamic groups</b>: hand-picked priority + auto-include filter − exclude filter, recomputed on every update</li>
-        <li><b>Auto exit detection</b>: probes actual exit IP, country and ASN/org once per new node</li>
-      </ul>
-    </td>
-    <td width="50%" valign="top">
-      <h4>🧭 Rules &amp; Full Visibility</h4>
-      <ul>
-        <li><b>Custom rules</b>: match domain, suffix, keyword, regex, IP CIDR, port or source IP; drag to reorder and mark <code>Pinned</code></li>
-        <li><b>Remote rule sets</b>: <code>.srs</code> and sing-box <code>.json</code> validated by sing-box's own parser, updated 04:00–06:00</li>
-        <li><b>Quick rules &amp; import</b>: one-tap rule from connection logs; import Clash rule lines, domain lists or full configs</li>
-        <li><b>Telemetry &amp; charts</b>: live flows, 24 h history, app grouping, DNS-labeled kernel-direct flows, and interactive <b>48 h memory &amp; latency charts</b></li>
-      </ul>
-    </td>
-  </tr>
-  <tr>
-    <td width="50%" valign="top">
-      <h4>📱 Devices &amp; Optional Enhancements</h4>
-      <ul>
-        <li><b>3-state presence</b>: combines <code>hostapd</code>, <code>ip neigh</code>, DHCP leases &amp; outbound bytes to separate <b>online / sleeping / offline</b> and clean stale connections</li>
-        <li><b>Controls</b>: Wi‑Fi band/signal and today's total traffic (direct included); MAC block and Wi‑Fi kick (ban 5m / 1h / 24h) with self-lockout protection</li>
-        <li><b>Smart shaping (optional)</b>: WAN CAKE + <a href="https://github.com/lynxthecat/cake-autorate">cake-autorate</a> with memory-guarded speed test</li>
-        <li><b>Guest Wi‑Fi (optional)</b>: isolated SSID &amp; bridge with LAN/peer isolation, naturally direct; rolls back if main Wi‑Fi or management ping fails</li>
-      </ul>
-    </td>
-    <td width="50%" valign="top">
-      <h4>🔐 Security &amp; Reliability</h4>
-      <ul>
-        <li><b>No extra password</b>: binds LAN IPs only (rejects <code>0.0.0.0</code>); LuCI SSO via <code>ubus</code> plus fallback login against router <code>/etc/shadow</code> <code>root</code> password</li>
-        <li><b>Hardened Web API</b>: login rate-limiting, HttpOnly + <code>SameSite=Strict</code> cookies, <code>X-TL</code> header &amp; same-origin enforcement</li>
-        <li><b>Safe trial run</b>: <code>tinylane-safe-apply</code> pauses autostart during trial so timeout or reboot returns safely to plain routing</li>
-        <li><b>Signed OTA</b>: stable releases only (auto-update off by default), checks RAM &amp; flash budgets first, preserves panel sessions across restart</li>
-      </ul>
+    <td align="center">
+      <img src="docs/screenshots/preview-2.png" alt="Subscriptions, Rules and Settings" width="840" /><br />
+      <sub><b>Subscription diffs &amp; filtering · Drag-to-reorder rules · Direct-route optimization &amp; settings</b></sub>
     </td>
   </tr>
 </table>
 
 ---
 
-## Quick Install
+## 1. Problems TinyLane Solves
 
-> [!IMPORTANT]
-> Prebuilt binaries are currently `linux/arm64` only (tested on Xiaomi AX3000T / OpenWrt 25.12). See [Building](#building) for other architectures.
+Running whole-home transparent proxying on a 128–256 MB OpenWrt router almost always hits the same **6 pain points**:
 
-### Step 1: Install dependencies
+| Common Pain Point | Why Traditional Setups Struggle | How TinyLane Solves It |
+| :--- | :--- | :--- |
+| **1. Low-RAM routers OOM and reboot** | Heavy proxy suites consume 100+ MB of RAM alongside extra runtimes, bloated UIs, and dozens of unused protocol implementations. | **Single statically linked binary** with a trimmed sing-box protocol registry, kernel-level China IP bypass via nftables, soft `GOMEMLIMIT` caps (40 MB core / 24 MB daemon), and `oom_score_adj` protection. |
+| **2. Flaky nodes stall pages, or flap endlessly** | Plain latency checks take minutes to fail over, ignore half-dead QUIC tunnels, or thrash across nodes during a brief ISP hiccup. | **Dual latency + throughput watchdog** with **15 s fast retesting**, immediate retest triggers on core timeout bursts, domestic direct uplink verification to avoid ISP-outage flapping, and per-group kill switch. |
+| **3. One bad config edit locks you out remotely** | A mistake in firewall, routing, or Wi‑Fi scripts breaks SSH and WireGuard until you physically reset the router. | Router-local traffic never enters TProxy; management subnets can be baked into the binary at build time; **`tinylane-safe-apply` 5-min trial run** disables autostart during trial; raw JSON editor auto-rolls back after 90 s; repeated crashes withdraw TProxy automatically. |
+| **4. Firewall bypass turns domestic traffic into a black box** | Bypassing the proxy core at nftables saves CPU, but domestic connections vanish from connection logs and per-device traffic totals. | A **one-line read-only DNS answer hook** + zero-allocation `nf_conntrack` scanner + dedicated `inet tinylane_acct` counter table bring domain labels and full traffic accounting back into the panel. |
+| **5. Sleeping devices look online; family needs differ** | Sleeping laptops (e.g. Mac Power Nap) keep stale connections open forever; phones, laptops, TVs, and guests all need different routing policies. | Combines `hostapd`, `ip neigh`, DHCP leases, and outbound traffic to distinguish **online / sleeping / offline** and close stale sockets; supports per-device **"China direct, abroad via group"** and strict guest isolation. |
+| **6. Upgrading a router is risky** | Manually replacing binaries risks running out of flash, downloading tampered files, or bricking internet access if a new version fails to start. | **Reproducible builds + offline Ed25519 signatures**; checks flash & RAM budgets upfront, backs up old binary & config, and runs a **3-min, 5-point self-check** (including `wg0`) with automatic rollback on failure. |
+
+---
+
+## 2. Why TinyLane? Key Advantages
+
+1. **Engineered for Minimal Memory**
+   - Daily-driven by the author on a **Xiaomi AX3000T (OpenWrt 25.12, 256 MB RAM)** with observed resident memory around **~35 MB for the core and 20–28 MB for the daemon/panel, leaving 77–93 MB free** (single-router observations; see [Known Limitations](#7-faq--known-limitations)).
+   - One executable spawns **two isolated processes** (`tinylane daemon` supervises `tinylane run`), so a core panic never takes down the panel. `oom_score_adj` (`-800` core / `-500` daemon) protects networking first, and speed tests are refused when free RAM drops below 40 MB.
+   - The embedded web panel compresses to **~52 KB** (icons inlined, zero external CDN). Live connections, 24 h history, device stats, and 48 h charts live strictly in RAM (tmpfs / bounded ring buffers) with **zero flash wear**.
+2. **Kernel-Level China Bypass with Full Visibility**
+   - In rule mode, `geoip-cn.srs` is extracted into an nftables `@cn4` interval set so domestic traffic forwards directly in the Linux kernel without touching TProxy or sing-box (while exempting global-proxy devices and proxied IP rules).
+   - The daemon combines the DNS tap reverse table with `/proc/net/nf_conntrack` to label bypassed domestic connections with hostnames inside live logs, 24 h history, and per-device views.
+3. **Fast, Calm, Dual-Layer Failover**
+   - Combines lightweight `generate_204` latency probes with periodic small download/upload throughput probes via a hidden `tl-probe` selector so stalled nodes are caught accurately.
+   - A single failure triggers fast retesting (default 15 s interval, fails over if >50% fail within 30 s); bursts of core QUIC/handshake timeout errors trigger immediate retests; backup nodes are probed alongside active ones, with a 5-minute cooldown against oscillation.
+   - Per-group **kill switch** drops traffic when all members fail instead of leaking direct.
+4. **Defense-in-Depth Against Self-Lockout**
+   - **Crash self-protection**: 3 core crashes within 2 minutes withdraw TProxy and DNS takeover until the core runs stably for 60 seconds.
+   - **Compile-time management bypass**: `TL_BUILTIN_BYPASS` bakes WireGuard or admin subnets into the binary so no runtime config edit can remove them.
+   - **Guarded changes**: `tinylane-safe-apply` pauses autostart until confirmed; the raw JSON editor validates with line numbers, protects pinned rules, and reverts automatically if unconfirmed within 90 seconds.
+5. **Hardened Panel Auth with Zero Extra Passwords**
+   - Binds to LAN IPs only (`0.0.0.0` is rejected), reachable at `http://<router IP>:9999` or via LuCI **Services → TinyLane**.
+   - Supports automatic LuCI SSO verified against `ubus session access` (automatically expiring when LuCI logs out), plus fallback login directly verifying the router's `/etc/shadow` `root` password via pure-Go `crypt(3)`.
+   - All mutating endpoints enforce `X-TL` headers, same-origin `Origin` checks, HttpOnly + `SameSite=Strict` cookies, and per-IP + global login rate limits.
+6. **Reproducible Builds & Signed Self-Checking OTA**
+   - Official builds pin Go `1.27.4` and `sing-box v1.14.4` for byte-identical verification. Signing keys stay offline on the author's machine — never in GitHub or Actions Secrets — and CI refuses to upload unless hashes match the pre-signed manifest.
+   - One-tap updates verify signatures, check RAM/flash budgets, back up the old binary & config, swap via a detached helper outside procd's cgroup (preserving panel sessions across restart), and auto-rollback if the 3-minute self-check fails or power is lost mid-swap.
+
+---
+
+## 3. Installation & Building from Source
+
+- **OS requirement**: OpenWrt 25.12 (`apk` package manager, nftables TProxy)
+- **Prebuilt target**: `linux/arm64` (tested on Xiaomi AX3000T); build from source for other architectures
+
+### Option 1: Install Prebuilt Binary (Recommended)
+
+#### 1. Install dependencies
 
 ```sh
 apk add kmod-nft-tproxy dnsmasq-full curl ca-bundle
 
-# Optional: only required if you enable cake-autorate smart shaping
+# Optional (only needed for cake-autorate smart shaping):
 apk add kmod-sched-cake kmod-ifb tc-tiny fping
 ```
 
-### Step 2: Deploy binary & support files
+#### 2. Deploy binary and support files
 
-1. Download `tinylane-<version>-linux-arm64` (or decompress `.gz`) from [Releases](https://github.com/sprigly/tinylane/releases), place at `/usr/bin/tinylane`, and make executable:
+1. Download `tinylane-<version>-linux-arm64` (or decompress `.gz`) from [GitHub Releases](https://github.com/sprigly/tinylane/releases), copy to `/usr/bin/tinylane`, and make it executable:
    ```sh
    chmod +x /usr/bin/tinylane
    ```
-2. Copy everything under [`files/`](files) to the matching paths on your router (init scripts, firewall / SQM / guest Wi‑Fi scripts, `tinylane-safe-apply`, LuCI menu, etc.).
+2. Copy everything under `files/` to the matching paths on your router (`/etc/init.d/tinylane`, `/usr/libexec/tinylane/*`, `/usr/sbin/tinylane-safe-apply`, LuCI menu, and `cake-autorate`).
 
-### Step 3: Create initial config
+#### 3. Create initial config
 
-Save this **minimal empty config** to `/etc/tinylane/tinylane.json` (adjust `lan.cidr` to match your LAN; `"filter": "/.*/"` lets the main group boot cleanly and auto-pick up nodes once you add a subscription in the panel):
+Save this **minimal empty config** to `/etc/tinylane/tinylane.json` (adjust `lan.cidr` to match your LAN; `"filter": "/.*/"` lets the main group boot cleanly with zero nodes and automatically pick up nodes once you add a subscription in the panel):
 
 ```json
 {
@@ -220,39 +153,163 @@ Save this **minimal empty config** to `/etc/tinylane/tinylane.json` (adjust `lan
 
 > Or start from [`files/etc/tinylane/tinylane.json.example`](files/etc/tinylane/tinylane.json.example). Add remote management CIDRs (e.g. WireGuard) to `always_bypass.cidr`.
 
-### Step 4: Safe trial run & confirm
+#### 4. Safe trial run and confirm
 
 ```sh
 /etc/init.d/tinylane enable
 tinylane-safe-apply 5        # starts with 5-minute auto-rollback (autostart paused during trial)
 ```
 
-Open `http://<router IP>:9999` (or LuCI **Services → TinyLane**, sign in with the router's `root` password). Once verified:
+Open `http://<router IP>:9999` (or LuCI **Services → TinyLane** for SSO; direct login uses the router's `root` password). Once verified, confirm:
 
 ```sh
 tinylane-safe-apply confirm  # cancels rollback and restores autostart
 ```
 
-> [!TIP]
-> **Future updates (0.4.5+)**: go to panel **Rules & Settings → Settings → Update → Check for updates**, then tap Update now for signed installation with 3-minute self-check and auto-rollback (upgrading from 0.4.4 or earlier requires replacing `/usr/bin/tinylane` manually once).
+> **Updating later (0.4.5+)**: open panel **Rules & Settings → Settings → Update → Check for updates** for one-tap signed updates (upgrading from 0.4.4 or earlier requires replacing `/usr/bin/tinylane` manually once).
 
-<details>
-<summary><b>📦 CLI Commands &amp; Full Uninstall</b></summary>
+### Option 2: Build from Source & Verify Reproducibility
 
-#### Commands
+Requires **Go 1.25+** (official releases pin **Go 1.27.4**) and **sing-box `v1.14.4`** source. Build tags: `with_quic,with_clash_api,with_gvisor,with_utls`.
 
 ```sh
-tinylane mode [rule|global|direct]                                    # show / hot-switch mode
-tinylane select <group> [node]                                        # show / switch active node
-tinylane conns [keyword]                                              # inspect live connections
-tinylane members                                                      # print effective group members
-tinylane check -c /var/run/tinylane/config.json                       # validate generated core config
-tinylane gen -i /etc/tinylane/tinylane.json -o sb.json --nft t.nft    # generate config & nft without starting
-tinylane update-rules --force                                         # force-update China rule sets
-tinylane version                                                      # show version info
+# 1. Clone sing-box v1.14.4 source
+git clone --depth 1 --branch v1.14.4 https://github.com/SagerNet/sing-box.git /tmp/sing-box
+
+# 2. Build for linux/arm64 (change GOARCH for other targets)
+SB=/tmp/sing-box OUT=out/tinylane-linux-arm64 GOARCH=arm64 sh build.sh
+
+# 3. Optional: bake remote management CIDRs into the binary (comma-separated, unremovable via config)
+TL_BUILTIN_BYPASS=203.0.113.10/32,10.0.0.0/24 SB=/tmp/sing-box GOARCH=arm64 sh build.sh
+
+# 4. Verify byte-identical reproducible build against release-sigs/v<ver>/
+V=0.4.6; mkdir -p dist
+TL_RELEASE=1 SB=/tmp/sing-box OUT=dist/tinylane-$V-linux-arm64 GOARCH=arm64 sh build.sh
+gzip -9 -n -k dist/tinylane-$V-linux-arm64
+(cd dist && sha256sum tinylane-* | diff - ../release-sigs/v$V/SHA256SUMS-arm64.txt && echo identical)
 ```
 
-#### Uninstall
+---
+
+## 4. Feature Overview
+
+### 4.1 Three Routing Modes & Master Switch
+- **Rule (default)**: China sites and China IPs go direct; everything else follows your rules.
+- **Global proxy**: all traffic routes through the main group except rules marked `Pinned`.
+- **Global direct**: proxy stays idle; router behaves as a plain router.
+- **Master switch**: turning off "Enable proxy" withdraws transparent proxying and DNS takeover immediately while keeping the router and panel online.
+
+### 4.2 Subscriptions, Protocols, Auto Exit Detection & Dynamic Groups
+- **Formats & protocols**: Clash / mihomo YAML, sing-box JSON, Base64 and plain share links; supports **Hysteria2 (with auto MTU fix), VLESS (Reality / WS / gRPC / HTTPUpgrade), VMess, Trojan, Shadowsocks (obfs / v2ray-plugin), TUIC, and AnyTLS**.
+- **Safe preview & filtering**: daily or weekly auto-updates, diff preview (added / removed / changed) before applying, automatic keyword filtering for fake traffic/expiry entries, permanent preservation of manual nodes, and Clash SHA256 certificate fingerprint pinning converted into sing-box public-key pins.
+- **Auto exit detection**: sequentially probes each new or modified node once to display its actual exit IP, country/region, and ASN/org.
+- **Dynamic groups**: **hand-picked members (drag priority order) + auto-include name filter − exclude filter**, recomputed automatically when subscriptions change.
+
+### 4.3 Dual-Layer Watchdog, Fast Failover & Kill Switch
+- **Latency + throughput checks**: tests `generate_204` latency regularly and runs small download/upload throughput tests through the hidden `tl-probe` selector; auto-switches back once a higher-priority node recovers and passes speed checks; manual selection pauses auto-failover (default 60 min).
+- **Fast failover (0.4.5+)**: a single failure enters fast retesting (default 15 s interval, switches if >50% fail within 30 s); bursts of core QUIC/handshake timeout errors trigger immediate retesting; probes the next backup node alongside active nodes and enforces a 5-minute cooldown after fast failover.
+- **Uplink detection & kill switch**: verifies domestic direct reachability before failing over during an ISP outage; strict groups drop traffic rather than leaking direct when all nodes are unavailable.
+
+### 4.4 Custom Rules, Remote Rule Sets & Kernel-Level China Bypass
+- **Custom rules**: match full domain, suffix, keyword, regex, IP CIDR, port, or source IP; route to any group, node, direct, or block; drag to reorder; `Pinned` rules stay active in global proxy modes.
+- **Remote rule sets**: auto-updated `geosite-cn.srs` / `geoip-cn.srs` plus third-party `.srs` or sing-box `.json` sets verified by sing-box's own parser before loading (scheduled updates run 04:00–06:00).
+- **Quick rules & import**: tap `⋯` in connection logs to add a rule instantly; import Clash rule lines, plain domain lists, or full configs with preview.
+- **Kernel-level China bypass**: domestic IPs bypass sing-box at nftables in rule mode, while global-proxy devices and custom proxied IP CIDRs are automatically excluded from bypass.
+
+### 4.5 Three-State Device Presence, Per-Device Routing & Guest Control
+- **Auto-discovery & 3-state presence**: fuses `hostapd`, `ip neigh`, DHCP leases, and outbound traffic to report **online / sleeping / offline**, cleans orphaned sockets from devices offline >2 minutes, and displays device type, Wi‑Fi band/signal, and today's total traffic (direct included).
+- **Per-device modes** (static DHCP lease recommended; custom rules always take priority):
+  - `Follow global` / `Global proxy` / `Global direct`;
+  - **China direct, abroad via group**: domestic sites and IPs stay kernel-direct while foreign traffic uses a chosen group (e.g. phone → US group, laptop → JP group);
+  - **All via group (incl. China)**: routes all traffic from the device through the selected group.
+- **Guest, block & kick**: mark MACs as guests (direct only), optionally mark new devices as guests automatically, block all traffic by MAC, or kick Wi‑Fi clients (once or ban 5 min / 1 h / 24 h) with safeguards against locking out your current admin device.
+
+### 4.6 Live Connections, 24 h History & 48 h Interactive Charts
+- **Live flows & 24 h history**: filter per device or globally, search by domain/app/node, pause scrolling, or switch to an auto-grouped app view; firewall-bypassed domestic flows are labeled "Kernel direct" with DNS-resolved hostnames.
+- **Interactive overview charts**: real-time traffic chart plus a **48-hour core memory & node latency chart** (Go heap line, backup latency dashed line, failover markers, failure ticks); touch-and-hold or hover to inspect any minute without interfering with page scrolling.
+
+### 4.7 Optional Enhancements: cake-autorate & Guest Wi-Fi
+- **Smart shaping (cake-autorate)**: enables CAKE on WAN with [cake-autorate](https://github.com/lynxthecat/cake-autorate) to reduce bufferbloat lag during heavy downloads, including a memory-guarded built-in speed test to pre-fill suggested rates (keep off on unstable/shared lines); adjustable direct TCP connect timeout.
+- **Guest Wi‑Fi**: creates an isolated SSID, bridge `br-tlguest`, and firewall zone (WAN + DHCP/DNS only, isolated from LAN and peer guests, naturally direct). Verifies main Wi‑Fi `hostapd` interfaces and remote management ping after reload, rolling back automatically on failure.
+
+### 4.8 Signed GitHub Release Updates with Auto-Rollback
+- **Daily & manual checks**: checks GitHub stable releases daily with release-note popups offering Update now, 4:00 AM schedule, Later, or Skip version (auto-update is off by default and only installs stable tags at 4:00 AM).
+- **End-to-end safe swap**: checks flash & RAM budgets (free RAM ≥ package + 40 MB) → verifies `SHA256SUMS-arm64.txt.sig` with the embedded Ed25519 public key → verifies unpacked SHA256 & ELF architecture → backs up old binary & config (prefers flash, falls back to RAM and skips auto-update if flash is tight) → swaps via a detached helper while preserving panel sessions → runs a 3-minute, 5-point self-check (core, panel, domestic, proxied, `wg0`) → auto-rolls back on failure or deadman timeout; manual "Revert to previous version" is also available anytime.
+
+---
+
+## 5. Architecture, Storage Layout & Security Design
+
+### Architecture Overview
+
+```mermaid
+flowchart TD
+    LAN["LAN Devices (Phones / Laptops / TVs / Guests)"] --> NFT["nftables (table inet tinylane · prerouting)"]
+    LAN --> ACCT["nftables (table inet tinylane_acct · traffic accounting)"]
+
+    NFT -->|"China IPs (@cn4) / Mgmt Bypass / Guests / IPv6"| DIRECT["Linux Kernel Direct Forward (bypasses core)"]
+    NFT -->|"Remaining TCP / UDP (TProxy :7893)"| CORE["tinylane run (trimmed sing-box 1.14.4 · OOM -800)"]
+
+    DNS["dnsmasq (LAN DNS)"] -->|"upstream 127.0.0.1#1053"| CORE
+    CORE -->|"read-only DNS answer tap (rdns.sock)"| DAEMON["tinylane daemon (supervisor · OOM -500)"]
+    CORE <-->|"clash_api (127.0.0.1:9090 only)"| DAEMON
+    DIRECT -.->|"/proc/net/nf_conntrack 5 s scan"| DAEMON
+    ACCT -.->|"per-device daily traffic"| DAEMON
+
+    DAEMON --> PANEL["Mobile Web Panel (52 KB embedded · LAN IP:9999 · LuCI SSO)"]
+    DAEMON --> WD["Watchdog (latency + speed + 15 s fast retest + uplink check)"]
+    DAEMON --> OTA["Signed OTA Updater (Ed25519 + detached helper + 3-min rollback)"]
+```
+
+### Router Storage Layout (Flash vs. RAM)
+
+TinyLane strictly separates persistent config from volatile telemetry to protect small router flash:
+
+```text
+/usr/bin/tinylane                     # Single executable (core + daemon + embedded 52 KB panel)
+/etc/tinylane/                        # [Flash] Low-frequency persistent state only
+├── tinylane.json                     # Main configuration
+├── egress.json                       # Cached node exit regions (invalidated by outbound fingerprint)
+├── ruleset/                          # geosite-cn.srs, geoip-cn.srs & custom rule sets
+├── update.json                       # Update check state & skipped version
+└── prev/                             # Compressed previous binary & config backup (when flash permits)
+
+/var/run/tinylane/                    # [RAM / tmpfs] Generated runtime files
+├── config.json                       # Generated sing-box config
+├── tinylane.nft / acct.nft           # Generated TProxy & traffic-accounting nftables rules
+├── memlimit                          # Live GOMEMLIMIT control file (hot-applied without core restart)
+└── env / sqm.env / guest.env         # Helper script environment files
+
+/tmp/tinylane/                        # [RAM / tmpfs] Logs & cache (cleared on reboot, zero flash wear)
+├── history.log / history.log.1       # 24 h connection history (rotating ~2 MB cap)
+├── events.log                        # Latest 300 system & failover events (128 KB cap)
+├── acct.json                         # Today's per-device traffic totals
+├── rdns.sock                         # Kernel DNS reverse-lookup Unix socket
+└── cache.db                          # sing-box manual selector cache
+```
+
+- **Minimal exposure**: `clash_api`, mixed proxy, and watchdog probe listeners bind exclusively to `127.0.0.1`; the web panel refuses `0.0.0.0` and binds only to LAN IPs.
+- **No duplicate credentials**: panel auth reuses LuCI sessions (`ubus` write check on `luci-app-tinylane`) or `/etc/shadow` `root` password hashes directly without storing any extra password in config.
+
+---
+
+## 6. CLI Commands & Uninstall Reference
+
+### Common CLI Commands
+
+| Command | Purpose |
+| :--- | :--- |
+| `tinylane mode [rule\|global\|direct]` | Show or hot-switch routing mode without restarting core |
+| `tinylane select <group> [node]` | List group members or switch active node |
+| `tinylane conns [keyword]` | Inspect active connections, outbound chains, and matched rules |
+| `tinylane members` | Print effective group members after include/exclude rules |
+| `tinylane check -c /var/run/tinylane/config.json` | Validate generated sing-box config with the core parser |
+| `tinylane gen -i /etc/tinylane/tinylane.json -o sb.json --nft t.nft` | Generate sing-box config and nft rules without starting |
+| `tinylane update-rules --force` | Force re-download `geosite-cn.srs` / `geoip-cn.srs` |
+| `tinylane-safe-apply 5` / `confirm` / `rollback` | Start 5-min safe trial / confirm / roll back immediately |
+| `tinylane version` | Print TinyLane and embedded sing-box versions |
+
+### Full Uninstall
 
 ```sh
 /etc/init.d/tinylane disable && /etc/init.d/tinylane stop
@@ -263,68 +320,58 @@ rm -rf /usr/bin/tinylane /etc/tinylane /usr/libexec/tinylane /usr/sbin/tinylane-
        /www/luci-static/resources/view/tinylane.js
 ```
 
-The router returns cleanly to plain routing and default DNS.
-
-</details>
+After removal, the router automatically returns to plain routing and fallback DNS.
 
 ---
 
-## Building
+## 7. FAQ & Known Limitations
 
-Requires **Go 1.25+** (official releases pin **Go 1.27.4**) and **sing-box `v1.14.4`** source. Build tags: `with_quic,with_clash_api,with_gvisor,with_utls`.
+### FAQ
 
-```sh
-git clone --depth 1 --branch v1.14.4 https://github.com/SagerNet/sing-box.git /tmp/sing-box
-SB=/tmp/sing-box OUT=out/tinylane-linux-arm64 GOARCH=arm64 sh build.sh
+**Q: How do I boot cleanly with zero nodes and add subscriptions in the panel?**  
+A: Use the [minimal empty config in Section 3](#3-create-initial-config). The main group includes `"filter": "/.*/"`, allowing sing-box to boot legally in direct fallback until you import a subscription, after which imported nodes automatically populate the main group.
 
-# Optional: bake management CIDRs into the binary (comma-separated, unremovable via config)
-TL_BUILTIN_BYPASS=203.0.113.10/32,10.0.0.0/24 SB=/tmp/sing-box GOARCH=arm64 sh build.sh
+**Q: Why can't I update directly from 0.4.4 or earlier inside the panel?**  
+A: Built-in OTA updates were introduced in `0.4.5`. Manually replace `/usr/bin/tinylane` once to reach `0.4.5+`, and all future stable releases can be updated inside the panel.
+
+**Q: What if my router only has a few MB of flash left during an OTA update?**  
+A: TinyLane calculates flash and RAM budgets before downloading. If flash only fits the new binary, the previous binary is kept temporarily in RAM (`/tmp/tinylane-prev` for 24 h, or evicted earlier if free RAM drops below 40 MB); 4:00 AM auto-updates are skipped in RAM-backup mode, while manual updates still work as long as free RAM is at least `package + 40 MB`.
+
+**Q: What password does the panel ask for?**  
+A: Your router's `root` password (same as SSH and LuCI; there is no separate panel password). If you are already logged into LuCI, opening **Services → TinyLane** signs you in automatically.
+
+**Q: Will lowering the core memory limit to 30 MB drop my internet connection?**  
+A: No. The setting adjusts Go's soft `GOMEMLIMIT` (excluding ~23 MB of static binary mappings). Reaching it makes GC run more aggressively without killing the process or dropping routes, at the cost of slightly higher CPU usage during peak transfers.
+
+### Known Limitations
+
+- **No IPv6 proxying yet**: IPv6 traffic bypasses TinyLane and DNS returns empty `AAAA` answers.
+- **In-memory telemetry only**: connection history, device activity, and 48 h charts reset on reboot.
+- **Limited benchmark scope**: memory figures are single-router observations under normal home usage; high-concurrency peak loads and head-to-head OpenClash benchmarks have not been measured yet.
+- **Prebuilt target & UI language**: prebuilt releases target `linux/arm64` only, and the web panel UI is currently Chinese only.
+- **Safe trial timer caveat**: `tinylane-safe-apply` relies on a standard background process; timed rollback is not guaranteed if the router freezes without rebooting.
+
+---
+
+## 8. Repository Layout & License
+
+```text
+tinylane/
+├── src/
+│   ├── cmd/tinylane/         # Main Go source (synced into sing-box's cmd/tinylane during build)
+│   ├── include/              # Trimmed protocol registry (keeps binary & RAM lean)
+│   └── patch/                # One-line read-only sing-box DNS answer hook
+├── web/                      # Mobile web panel source, bundled & gzipped via assemble.py
+├── files/                    # OpenWrt scripts (init / nft / SQM / guest Wi‑Fi / safe-apply / LuCI)
+├── release-sigs/             # Offline-signed SHA256SUMS & Ed25519 signatures per release
+├── test/                     # API integration & UI screenshot tests
+├── build.sh                  # Reproducible build script
+└── .github/workflows/        # CI unit tests (ci.yml) & pre-signed release workflow (release.yml)
 ```
 
-<details>
-<summary><b>🔍 Reproducible Build Verification &amp; Repo Layout</b></summary>
-
-#### Reproducible builds
-
-Official releases use Go `1.27.4`, `CGO_ENABLED=0 -trimpath -buildvcs=false` and fixed `-ldflags`. Anyone can reproduce byte-identical binaries and verify against the offline-signed manifests in [`release-sigs/`](release-sigs) (the signing key never touches GitHub or Actions Secrets):
-
-```sh
-git clone --depth 1 --branch v1.14.4 https://github.com/SagerNet/sing-box.git /tmp/sing-box
-V=0.4.6; mkdir -p dist
-TL_RELEASE=1 SB=/tmp/sing-box OUT=dist/tinylane-$V-linux-arm64 GOARCH=arm64 sh build.sh
-gzip -9 -n -k dist/tinylane-$V-linux-arm64
-(cd dist && sha256sum tinylane-* | diff - ../release-sigs/v$V/SHA256SUMS-arm64.txt && echo identical)
-```
-
-#### Repository layout
-
-| Path | Contents |
-| :--- | :--- |
-| `src/cmd/tinylane/` | Main Go source (synced into sing-box `cmd/tinylane` on build) |
-| `src/include/` | Trimmed protocol registry (size & RAM optimization) |
-| `src/patch/` | One-line read-only sing-box DNS answer hook |
-| `web/` | Mobile panel source bundled & gzipped via `assemble.py` |
-| `files/` | OpenWrt init / nft / SQM / guest Wi‑Fi scripts, LuCI menu & example config |
-| `release-sigs/` | Offline-signed `SHA256SUMS` & Ed25519 `.sig` per release |
-| `test/` | Integration & screenshot test scripts |
-| `docs/` | Logo & screenshots |
-
-</details>
-
----
-
-## Known Limitations
-
-- **No IPv6 proxying yet**: IPv6 bypasses TinyLane and DNS returns empty `AAAA` answers.
-- **In-memory telemetry only**: connection history, device activity and 48 h charts clear on reboot (zero flash wear).
-- **Prebuilt target & UI language**: prebuilt releases are `linux/arm64` only; panel UI is currently Chinese only.
-- **Safe trial timer**: `tinylane-safe-apply` runs as a regular background process; timed rollback is not guaranteed if the router hangs completely without rebooting.
-
----
-
-## Credits & License
+### Credits & License
 
 - [sing-box](https://github.com/SagerNet/sing-box) (GPL-3.0-or-later): proxy core. Statically linked, so TinyLane is released under **[GPL-3.0-or-later](LICENSE)**.
 - [cake-autorate](https://github.com/lynxthecat/cake-autorate) (GPL-2.0, see [`files/usr/share/cake-autorate/LICENCE.md`](files/usr/share/cake-autorate/LICENCE.md)).
-- Panel styling follows [gotired/apple-design-skills](https://github.com/gotired/apple-design-skills) (no code copied); not affiliated with Apple Inc.
-- TinyLane is an independent project, not affiliated with or endorsed by sing-box.
+- Panel design rules and system colors reference [gotired/apple-design-skills](https://github.com/gotired/apple-design-skills) (no code copied); not affiliated with Apple Inc.
+- TinyLane is an independent open-source project and is not affiliated with or endorsed by sing-box.
