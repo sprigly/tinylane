@@ -7,18 +7,34 @@ function rsCard(){const st=S.st,rs=st.rulesets||{},list=st.rule_sets||[];
 ${list.map((r,i)=>`<div class="set rsrow ${r.disabled?'off-c':''}" data-k="rs${esc(r.name)}"><div><div class="row" style="gap:6px;flex-wrap:wrap"><b>${esc(r.name)}</b>${outTag(r.outbound)}${r.loaded?'':'<span class="tag t-blk">未加载</span>'}</div><div class="mut sm2" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(r.url)}</div><div class="mut sm2">${r.format=='source'?'JSON 源格式':'.srs 二进制'} · ${r.count?r.count+' 条':'—'}${r.has_ip?' · 含 IP 段':''} · ${UPD[r.update]||r.update} · 上次 ${esc(r.updated||'从未')}</div>${r.last_error?`<div class="sm2" style="color:var(--bad)">✗ ${esc(r.last_error)}</div>`:''}</div><div class="rowbtns trail"><button class="btn" data-rsu="${i}">更新</button><button class="btn" data-rse="${i}">编辑</button></div></div>`).join('')}</div>
 <p class="mut sm2" style="margin-top:8px">自定义规则集排在「自定义规则」之后、国内直连之前；固定规则永远最先匹配。凌晨 04:00–06:00 按计划更新。</p>
 <div class="btns"><button class="btn" data-a="rsupd">更新内置规则集</button></div></div>`}
+const RS_PRESETS=[
+ {k:'ad_lite',lbl:'去广告 · 轻量',name:'全屋去广告（秋风）',url:'https://raw.githubusercontent.com/TG-Twilight/AWAvenue-Ads-Rule/main/Filters/AWAvenue-Ads-Rule-Singbox.json',fmt:'source',out:'block',tip:'约 32 KB，高频中文/App 广告拦截，极省内存（推荐 128 MB 路由）'},
+ {k:'ad_full',lbl:'去广告 · 增强',name:'全屋去广告（全量）',url:'https://raw.githubusercontent.com/lyc8503/sing-box-rules/rule-set-geosite/geosite-category-ads-all.srs',fmt:'binary',out:'block',tip:'约 2 MB .srs 二进制，拦截更全（约增 4–5 MB 内核内存），DNS 层直接拦'},
+ {k:'ai',lbl:'AI 服务',name:'AI 服务（OpenAI）',url:'https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/openai.srs',fmt:'binary',out:'_alt',tip:'约 1 KB .srs，匹配 ChatGPT / OpenAI 相关域名'},
+ {k:'nf',lbl:'流媒体',name:'Netflix 流媒体',url:'https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/netflix.srs',fmt:'binary',out:'_alt',tip:'约 1 KB .srs，匹配 Netflix 剧集与 CDN 域名'},
+ {k:'tg',lbl:'Telegram',name:'Telegram',url:'https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/telegram.srs',fmt:'binary',out:'_main',tip:'约 1 KB .srs，匹配 Telegram 官方域名'},
+ {k:'ap',lbl:'Apple 服务',name:'Apple 服务',url:'https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/apple.srs',fmt:'binary',out:'direct',tip:'约 15 KB .srs，可将 Apple 商店/更新分流直连或走指定组'}
+];
 function rsSheet(i){const st=S.st,r=i>=0?st.rule_sets[i]:{name:'',url:'',outbound:st.main_group,update:'weekly',format:''};
+ const altGrp=(st.groups.find(g=>g.name!=st.main_group)||st.groups[0])?.name||st.main_group;
  sheet(`<h3>${i>=0?'编辑规则集':'添加规则集'}</h3>
+${i<0?`<div class="fld"><label>常用预设（一键填入远程链接，按需下载不内置）</label><div class="presets">${RS_PRESETS.map((p,pi)=>`<button class="chip" data-rsp="${pi}">${p.lbl}</button>`).join('')}</div><div class="mut sm2" id="rsp_tip"></div></div>`:''}
 <div class="fld"><label>名称</label><input id="rn" maxlength="40" value="${esc(r.name)}" placeholder="如：Netflix"></div>
-<div class="fld"><label>URL（.srs 二进制或 sing-box 源格式 .json）</label><input id="ru" inputmode="url" autocapitalize="off" spellcheck="false" value="${esc(r.url)}" placeholder="https://…/geosite-netflix.srs"></div>
+<div class="fld"><label>URL（.srs 二进制或 sing-box 源格式 .json，支持自建镜像）</label><input id="ru" inputmode="url" autocapitalize="off" spellcheck="false" value="${esc(r.url)}" placeholder="https://…/geosite-netflix.srs"></div>
 <div class="fld"><label>去向</label><select id="ro">${outOpts(r.outbound)}</select></div>
 <div class="fld"><label>格式</label><div class="seg" id="rf">${[['','自动'],['binary','.srs'],['source','.json']].map(([k,v])=>`<button data-v="${k}" class="${(r.format||'')==k?'on':''}">${v}</button>`).join('')}</div></div>
 <div class="fld"><label>自动更新</label><div class="seg" id="rp">${Object.entries(UPD).map(([k,v])=>`<button data-v="${k}" class="${r.update==k?'on':''}">${v}</button>`).join('')}</div></div>
 ${i>=0?`<div class="set"><div>启用</div><div class="sw sm ${r.disabled?'':'on'}" id="ren"></div></div>`:''}
-<p class="mut sm2">保存后立即下载并用内核同一套解析器校验，通过才加载；GitHub 地址直连失败会自动经代理再试。</p>
+<p class="mut sm2">保存后立即下载并用内核同一套解析器校验；选「拒绝」时会在 DNS 层直接拦截广告，不额外常驻第三方服务。</p>
 <div class="btns"><button class="btn pri" id="rs_ok">保存并下载</button>${i>=0?'<button class="btn dan" id="rs_del">删除</button>':''}<button class="btn" id="rs_x">取消</button></div>`,m=>{
   const segv=id=>m.querySelector('#'+id+' .on')?.dataset.v??'';
   m.querySelectorAll('.seg button').forEach(b=>b.onclick=()=>{b.parentNode.querySelectorAll('button').forEach(x=>x.classList.toggle('on',x==b))});
+  m.querySelectorAll('[data-rsp]').forEach(b=>b.onclick=()=>{const p=RS_PRESETS[+b.dataset.rsp];
+   m.querySelectorAll('[data-rsp]').forEach(x=>x.classList.toggle('on',x==b));
+   m.querySelector('#rn').value=p.name;m.querySelector('#ru').value=p.url;
+   m.querySelector('#ro').value=p.out=='_alt'?altGrp:p.out=='_main'?st.main_group:p.out;
+   m.querySelectorAll('#rf button').forEach(x=>x.classList.toggle('on',x.dataset.v==p.fmt));
+   const tp=m.querySelector('#rsp_tip');if(tp)tp.textContent=p.tip});
   const en=m.querySelector('#ren');if(en)en.onclick=()=>en.classList.toggle('on');
   m.querySelector('#rs_x').onclick=()=>m.remove();
   m.querySelector('#rs_ok').onclick=async e=>{const rs={name:m.querySelector('#rn').value.trim(),url:m.querySelector('#ru').value.trim(),outbound:m.querySelector('#ro').value,update:segv('rp')||'weekly',format:segv('rf'),disabled:en?!en.classList.contains('on'):false};

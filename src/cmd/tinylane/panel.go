@@ -288,6 +288,9 @@ func (p *Panel) api(w http.ResponseWriter, r *http.Request) {
 		for k, v := range p.routesM11() {
 			rt[k] = v
 		}
+		for k, v := range p.routesM12() {
+			rt[k] = v
+		}
 		p.rt = rt
 	})
 	h, ok := p.rt[r.Method+" "+path]
@@ -521,11 +524,18 @@ func (p *Panel) routes() map[string]handler {
 			}
 			old := d.conf()
 			oldBypass := old != nil && (old.KernelCNBypass == nil || *old.KernelCNBypass)
-			metaOnly := old != nil && q == old.SQM && by == oldBypass && to == old.DirectTimeoutS
+			bq := old != nil && old.BlockQUIC
+			if _, ok := in["block_quic"]; ok {
+				bq = getb(in, "block_quic")
+			}
+			metaOnly := old != nil && q == old.SQM && by == oldBypass && to == old.DirectTimeoutS && bq == old.BlockQUIC
 			return nil, d.applyEdit(applyOpts{metaOnly: metaOnly, desc: "国内直连优化设置已保存"}, func(m map[string]any) error {
 				m["sqm"] = q
 				m["kernel_cn_bypass"] = by
 				m["direct_connect_timeout_s"] = to
+				if _, ok := in["block_quic"]; ok {
+					m["block_quic"] = bq
+				}
 				if _, ok := in["kernel_conn_log"]; ok {
 					m["kernel_conn_log"] = getb(in, "kernel_conn_log")
 				}
@@ -583,13 +593,24 @@ func (p *Panel) routes() map[string]handler {
 		},
 		"POST /device/mode": func(r *http.Request, in map[string]json.RawMessage) (any, error) {
 			ip, mode, group, name := gets(in, "ip"), gets(in, "mode"), gets(in, "group"), gets(in, "name")
+			mac := strings.ToLower(strings.TrimSpace(gets(in, "mac")))
+			if !isMAC(mac) {
+				mac = strings.ToLower(arpMAC(ip))
+				if !isMAC(mac) {
+					if l, ok := readLeases(d.leases)[ip]; ok && isMAC(l[0]) {
+						mac = strings.ToLower(l[0])
+					} else {
+						mac = ""
+					}
+				}
+			}
 			return nil, d.applyEdit(applyOpts{desc: fmt.Sprintf("设备 %s → %s %s", ip, modeCN(mode), group)}, func(m map[string]any) error {
 				var devs []Device
 				b, _ := json.Marshal(m["devices"])
 				json.Unmarshal(b, &devs)
 				var out []Device
 				for _, x := range devs {
-					if x.IP != ip {
+					if x.IP != ip && (mac == "" || !strings.EqualFold(x.MAC, mac)) {
 						out = append(out, x)
 					}
 				}
@@ -597,7 +618,7 @@ func (p *Panel) routes() map[string]handler {
 					if name == "" {
 						name = ip
 					}
-					out = append(out, Device{Name: name, IP: ip, Mode: mode, Group: group})
+					out = append(out, Device{Name: name, IP: ip, MAC: mac, Mode: mode, Group: group})
 				}
 				m["devices"] = out
 				return nil
@@ -833,6 +854,7 @@ func (p *Panel) routes() map[string]handler {
 						return fmt.Errorf("订阅名称不能修改（节点按名称归属）")
 					}
 					s.Updated, s.Count, s.UA = subs[idx].Updated, subs[idx].Count, subs[idx].UA
+					s.SubUp, s.SubDown, s.SubTotal, s.SubExpire = subs[idx].SubUp, subs[idx].SubDown, subs[idx].SubTotal, subs[idx].SubExpire
 					subs[idx] = s
 				} else {
 					subs = append(subs, s)
@@ -1079,8 +1101,9 @@ func (p *Panel) state() map[string]any {
 		"main_group":    c.MainGroup, "groups": gv, "nodes": nv, "rules": rules,
 		"guest": c.Guest, "devices": c.Devices, "subs": subs, "rulesets": rs,
 		"watchdog": c.Watchdog, "events": d.events.recent(60), "auto": autoViewD(d, c),
-		"optimize": map[string]any{"sqm": c.SQM, "kernel_cn_bypass": c.KernelCNBypass == nil || *c.KernelCNBypass, "direct_connect_timeout_s": c.DirectTimeoutS, "kernel_conn_log": kernLogOn(c), "kern": d.kern.stats(), "core_mem_limit_mb": coreMemLimitMB(c),
+		"optimize": map[string]any{"sqm": c.SQM, "kernel_cn_bypass": c.KernelCNBypass == nil || *c.KernelCNBypass, "block_quic": c.BlockQUIC, "direct_connect_timeout_s": c.DirectTimeoutS, "kernel_conn_log": kernLogOn(c), "kern": d.kern.stats(), "core_mem_limit_mb": coreMemLimitMB(c),
 			"cn4_count": len(loadCN4(c.RuleSets.Dir)), "sqm_available": fileExists(d.sqmScript)},
+		"notify": notifyView(c.Notify),
 		"basic":  map[string]any{"lan_iface": c.LAN.Iface, "tproxy_port": c.TProxyPort, "dns_cn": c.DNS.CN, "dns_foreign": c.DNS.Foreign, "mixed": c.MixedListen},
 		"rss":    map[string]int64{"core": procRSS(d.corePid()), "daemon": procRSS(os.Getpid())},
 		"import": map[string]any{"exclude": c.importExclude(), "default_exclude": defaultImportExclude, "egress_probe": c.egressAuto()},

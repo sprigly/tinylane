@@ -65,6 +65,7 @@ type Daemon struct {
 	egress      *EgressMgr      // M7
 	cerr        *coreErrCounter // M10 内核超时报错计数
 	upd         *Updater        // M11 检查更新 / 一键更新
+	notify      *NotifyMgr      // M12 Webhook 告警推送
 	coreErrOnce sync.Once
 	raw         RawPending
 	gjob        guestJob
@@ -97,6 +98,8 @@ func cmdDaemon(args []string) error {
 	os.MkdirAll(d.runDir, 0o700)
 	os.MkdirAll(d.workDir, 0o700)
 	d.events = newEventLog(filepath.Join(d.workDir, "events.log"))
+	d.notify = newNotifyMgr(d)
+	d.events.onAdd = d.notify.onEvent
 	d.memh = &MemHist{}
 	d.traffic = &TrafficRing{mh: d.memh}
 	d.ctx, d.cancel = context.WithCancel(context.Background())
@@ -848,9 +851,10 @@ type Event struct {
 }
 
 type EventLog struct {
-	mu   sync.Mutex
-	list []Event
-	path string
+	mu    sync.Mutex
+	list  []Event
+	path  string
+	onAdd func(kind, msg string)
 }
 
 func newEventLog(path string) *EventLog {
@@ -875,7 +879,7 @@ func (l *EventLog) add(kind, msg string) {
 	e := Event{T: time.Now().Unix(), Kind: kind, Msg: msg}
 	fmt.Fprintf(os.Stderr, "[%s] %s\n", kind, msg)
 	l.mu.Lock()
-	defer l.mu.Unlock()
+	cb := l.onAdd
 	if len(l.list) >= 300 {
 		copy(l.list, l.list[len(l.list)-299:])
 		l.list[299] = e
@@ -892,12 +896,20 @@ func (l *EventLog) add(kind, msg string) {
 			b.WriteByte('\n')
 		}
 		writeFileAtomic(l.path, b.Bytes(), 0o600)
+		l.mu.Unlock()
+		if cb != nil {
+			cb(kind, msg)
+		}
 		return
 	}
 	if f, err := os.OpenFile(l.path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600); err == nil {
 		j, _ := json.Marshal(e)
 		f.Write(append(j, '\n'))
 		f.Close()
+	}
+	l.mu.Unlock()
+	if cb != nil {
+		cb(kind, msg)
 	}
 }
 

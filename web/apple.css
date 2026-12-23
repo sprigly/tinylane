@@ -88,10 +88,30 @@ h3{font-size:15.5px;font-weight:600;letter-spacing:-.25px;margin:0 0 10px;displa
 .callout .co-tx{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .callout .co-ms{flex:none;font-size:11.5px;font-weight:600;opacity:.85;white-space:nowrap}
 .callout b{font-weight:600}
-.ghd{display:flex;align-items:center;gap:8px;margin-bottom:8px;min-width:0}
+.ghd{display:flex;align-items:center;gap:6px;margin-bottom:8px;min-width:0}
 .ghd h3{margin:0;flex:1;min-width:0;flex-wrap:nowrap;overflow:hidden}
 .ghd h3 span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .gtags{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin:-2px 0 10px}
+/* 订阅流量配额条、规则集预设与诊断/解锁结果 */
+.qbar-w{margin-top:10px;padding-top:10px;border-top:.5px solid var(--line)}
+.qbar-h{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:12px;margin-bottom:6px}
+.qbar{height:6px;border-radius:99px;background:var(--surf);overflow:hidden}
+.qbar i{display:block;height:100%;border-radius:99px;background:var(--acc);transition:width .3s var(--spring)}
+.qbar i.warn{background:var(--warn)}.qbar i.bad{background:var(--bad)}
+.presets{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:12px}
+.presets .chip{font-size:12px;padding:5px 10px;min-height:30px}
+.nd-hd{display:flex;align-items:center;justify-content:space-between;gap:10px;margin:2px 0 12px}
+.nd-hd h2{margin:0}
+.nd-hd .seg{flex:none;padding:2px;border-radius:10px}
+.nd-hd .seg button{padding:5px 10px;min-height:28px;font-size:12px}
+.ulk-row{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:11px 0;border-top:.5px solid var(--line)}
+.ulk-row:first-child{border-top:0}
+.diag-box{margin-top:12px;padding:13px 14px;border-radius:14px;background:var(--surf);border:1px solid var(--bd)}
+.diag-row{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:7px 0;border-top:.5px solid var(--line);font-size:13.5px}
+.diag-row:first-child{border-top:0;padding-top:2px}
+.diag-row>span:first-child{color:var(--mut);flex:none}
+.diag-row>span:last-child,.diag-row>div:last-child{text-align:right;min-width:0;overflow-wrap:anywhere}
+.chip.soft-chip{color:var(--acc);border-color:color-mix(in srgb,var(--acc) 26%,var(--bd));background:color-mix(in srgb,var(--acc) 7%,var(--card))}
 
 /* ---- 卡片、网格与 Hero ---- */
 .card{background:var(--card);border:1px solid var(--bd);border-radius:var(--r);padding:16px;margin-bottom:14px;box-shadow:var(--sh);min-width:0;max-width:100%}

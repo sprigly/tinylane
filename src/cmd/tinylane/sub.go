@@ -396,20 +396,57 @@ func splitHostPort(s string) (string, int, error) {
 
 // ---------------- 订阅管理 ----------------
 
+type subInfo struct {
+	Up     int64 `json:"up,omitempty"`
+	Down   int64 `json:"down,omitempty"`
+	Total  int64 `json:"total,omitempty"`
+	Expire int64 `json:"expire,omitempty"`
+	Has    bool  `json:"-"`
+}
+
+// parseSubUserinfo：解析标准机场响应头 Subscription-Userinfo: upload=1; download=2; total=3; expire=4
+func parseSubUserinfo(hdr string) subInfo {
+	var si subInfo
+	for _, part := range strings.Split(hdr, ";") {
+		k, v, ok := strings.Cut(strings.TrimSpace(part), "=")
+		if !ok {
+			continue
+		}
+		f, err := strconv.ParseFloat(strings.TrimSpace(v), 64)
+		if err != nil || f < 0 {
+			continue
+		}
+		n := int64(f)
+		switch strings.ToLower(strings.TrimSpace(k)) {
+		case "upload":
+			si.Up, si.Has = n, true
+		case "download":
+			si.Down, si.Has = n, true
+		case "total":
+			si.Total, si.Has = n, true
+		case "expire":
+			si.Expire, si.Has = n, true
+		}
+	}
+	return si
+}
+
 type SubDiff struct {
-	Format  string   `json:"format"`
-	Added   []string `json:"added"`
-	Removed []string `json:"removed"`
-	Changed []string `json:"changed"`
-	Kept    []string `json:"kept"`    // 手动/其他订阅节点，保留
+	Format   string   `json:"format"`
+	Added    []string `json:"added"`
+	Removed  []string `json:"removed"`
+	Changed  []string `json:"changed"`
+	Kept     []string `json:"kept"`     // 手动/其他订阅节点，保留
 	Pruned   []string `json:"pruned"`   // 将从组里移除的手选成员（组/节点）
 	Filtered []string `json:"filtered"` // M7：按名称过滤掉的信息条目（官网 / 客服 / 剩余流量…）
 	Warns    []string `json:"warns"`
-	Total   int      `json:"total"`
+	Total    int      `json:"total"`
+	Info     *subInfo `json:"info,omitempty"`
 }
 
 type pendingSub struct {
 	nodes []Node
+	info  subInfo
 	at    time.Time
 }
 
@@ -431,33 +468,40 @@ func subOwner(idx int, name string) func(Node) bool {
 }
 
 func (s *SubManager) fetch(sub Sub, ua string) ([]byte, error) {
+	data, _, err := s.fetchWithInfo(sub, ua)
+	return data, err
+}
+
+func (s *SubManager) fetchWithInfo(sub Sub, ua string) ([]byte, subInfo, error) {
 	c := s.d.conf()
 	dns := c.DNS.CN[0]
-	try := func(hc *http.Client) ([]byte, error) {
+	try := func(hc *http.Client) ([]byte, subInfo, error) {
 		req, _ := http.NewRequest("GET", sub.URL, nil)
 		req.Header.Set("User-Agent", ua)
 		resp, err := hc.Do(req)
 		if err != nil {
-			return nil, err
+			return nil, subInfo{}, err
 		}
 		defer resp.Body.Close()
 		if resp.StatusCode != 200 {
-			return nil, fmt.Errorf("HTTP %d", resp.StatusCode)
+			return nil, subInfo{}, fmt.Errorf("HTTP %d", resp.StatusCode)
 		}
-		return io.ReadAll(io.LimitReader(resp.Body, 4<<20))
+		si := parseSubUserinfo(resp.Header.Get("Subscription-Userinfo"))
+		b, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
+		return b, si, err
 	}
-	data, err := try(httpClientDirect(dns))
+	data, si, err := try(httpClientDirect(dns))
 	if err == nil {
-		return data, nil
+		return data, si, nil
 	}
 	if c.MixedListen != "" { // 直连失败 → 经代理再试
 		px, _ := url.Parse("http://" + c.MixedListen)
 		hc := &http.Client{Timeout: 60 * time.Second, Transport: &http.Transport{Proxy: http.ProxyURL(px), DisableKeepAlives: true}}
-		if d2, err2 := try(hc); err2 == nil {
-			return d2, nil
+		if d2, si2, err2 := try(hc); err2 == nil {
+			return d2, si2, nil
 		}
 	}
-	return nil, err
+	return nil, subInfo{}, err
 }
 
 // Preview：下载 + 解析 + 计算差异，结果暂存，Apply 时使用。
@@ -475,13 +519,18 @@ func (s *SubManager) Preview(idx int) (*SubDiff, error) {
 	var nodes []Node
 	var warns []string
 	var format string
+	var info subInfo
 	var err error
 	for i, ua := range uas {
 		var data []byte
-		data, err = s.fetch(sub, ua)
+		var si subInfo
+		data, si, err = s.fetchWithInfo(sub, ua)
 		if err != nil {
 			err = fmt.Errorf("下载订阅失败：%v", err)
 			continue
+		}
+		if si.Has {
+			info = si
 		}
 		nodes, warns, format, err = parseSubscription(data)
 		if err == nil && len(nodes) > 0 {
@@ -513,9 +562,13 @@ func (s *SubManager) Preview(idx int) (*SubDiff, error) {
 		filtered = []string{}
 	}
 	diff.Format, diff.Warns, diff.Filtered = format, warns, filtered
+	if info.Has {
+		ic := info
+		diff.Info = &ic
+	}
 	_ = merged
 	s.mu.Lock()
-	s.pending[sub.Name] = pendingSub{nodes: nodes, at: time.Now()}
+	s.pending[sub.Name] = pendingSub{nodes: nodes, info: info, at: time.Now()}
 	s.mu.Unlock()
 	return diff, nil
 }
@@ -666,6 +719,12 @@ func (s *SubManager) Apply(idx int, auto bool) (*SubDiff, error) {
 		cur.Subs[si].Updated = time.Now().In(cst).Format("2006-01-02 15:04")
 		cur.Subs[si].Count = len(p.nodes)
 		cur.Subs[si].LastErr = ""
+		if p.info.Has {
+			cur.Subs[si].SubUp = p.info.Up
+			cur.Subs[si].SubDown = p.info.Down
+			cur.Subs[si].SubTotal = p.info.Total
+			cur.Subs[si].SubExpire = p.info.Expire
+		}
 		m["nodes"] = merged
 		m["groups"] = cur.Groups
 		m["subscriptions"] = cur.Subs

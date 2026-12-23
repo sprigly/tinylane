@@ -91,6 +91,8 @@ type Config struct {
 	CoreMemLimitMB *int `json:"core_mem_limit_mb,omitempty"`
 	// DirectTimeoutS：直连出站 TCP 拨号超时（秒），缺省 15（sing-box 默认 5 s 在上游丢包时太短）
 	DirectTimeoutS int `json:"direct_connect_timeout_s,omitempty"`
+	// BlockQUIC：拒绝走代理的 QUIC（UDP 443），强制视频/网页回退 TCP 代理，减少卡顿与路由器 CPU 占用
+	BlockQUIC bool `json:"block_quic,omitempty"`
 	// SQM：WAN 口 cake 整形 + cake-autorate（缺省关；单位 Mbit）
 	SQM       SQMConfig `json:"sqm"`
 	CacheFile string    `json:"cache_file"` // tmpfs，记住手动选择的节点
@@ -100,6 +102,7 @@ type Config struct {
 	Panel       PanelConf          `json:"panel"`
 	Watchdog    WatchdogConf       `json:"watchdog"`
 	Update      UpdateConf         `json:"update"` // M11 自动更新
+	Notify      NotifyConf         `json:"notify,omitempty"`
 	Subs        []Sub              `json:"subscriptions,omitempty"`
 	DeviceNames map[string]string  `json:"device_names,omitempty"` // MAC(小写) → 备注名
 	DeviceInfo  map[string]DevInfo `json:"device_info,omitempty"`  // MAC(小写) → 类型/首次出现（M4，含从旧设备管理插件迁移的数据）
@@ -181,15 +184,32 @@ type WatchdogConf struct {
 }
 
 type Sub struct {
-	Name    string `json:"name"`
-	URL     string `json:"url"`
-	Exit    string `json:"exit,omitempty"`    // M7 起不再使用（兼容读入，迁移时删除）
-	UA      string `json:"ua,omitempty"`      // 自定义 User-Agent（空 = 先 clash.meta，没节点再 v2rayN/6.0）
-	Auto    string `json:"auto,omitempty"`    // weekly | daily | off（默认 weekly：周一 08:00 上海时间）
-	Updated string `json:"updated,omitempty"` // 上次成功时间
-	Count   int    `json:"count,omitempty"`
-	LastErr string `json:"last_error,omitempty"`
+	Name      string `json:"name"`
+	URL       string `json:"url"`
+	Exit      string `json:"exit,omitempty"`    // M7 起不再使用（兼容读入，迁移时删除）
+	UA        string `json:"ua,omitempty"`      // 自定义 User-Agent（空 = 先 clash.meta，没节点再 v2rayN/6.0）
+	Auto      string `json:"auto,omitempty"`    // weekly | daily | off（默认 weekly：周一 08:00 上海时间）
+	Updated   string `json:"updated,omitempty"` // 上次成功时间
+	Count     int    `json:"count,omitempty"`
+	LastErr   string `json:"last_error,omitempty"`
+	SubUp     int64  `json:"sub_up,omitempty"`     // Subscription-Userinfo 上传已用字节
+	SubDown   int64  `json:"sub_down,omitempty"`   // 下载已用字节
+	SubTotal  int64  `json:"sub_total,omitempty"`  // 总流量配额字节
+	SubExpire int64  `json:"sub_expire,omitempty"` // 到期时间戳（秒，0=未知/无限）
 }
+
+type NotifyConf struct {
+	Enabled   bool   `json:"enabled,omitempty"`
+	URL       string `json:"url,omitempty"`
+	OnError   *bool  `json:"on_error,omitempty"`    // 内核异常/自保（默认开）
+	OnSubFail *bool  `json:"on_sub_fail,omitempty"` // 订阅更新失败（默认开）
+	OnNewDev  bool   `json:"on_new_dev,omitempty"`  // 新设备入网（默认关）
+	OnUpdate  *bool  `json:"on_update,omitempty"`   // 发现新版本（默认开）
+}
+
+func (n NotifyConf) onError() bool   { return n.OnError == nil || *n.OnError }
+func (n NotifyConf) onSubFail() bool { return n.OnSubFail == nil || *n.OnSubFail }
+func (n NotifyConf) onUpdate() bool  { return n.OnUpdate == nil || *n.OnUpdate }
 
 type SQMConfig struct {
 	Enabled bool   `json:"enabled"`

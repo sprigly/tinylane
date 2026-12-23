@@ -155,6 +155,10 @@ func buildSingBox(c *Config) (M, error) {
 		add(M{"source_ip_cidr": devDirect, "outbound": "direct"})
 	}
 	add(M{"clash_mode": "direct", "outbound": "direct"})
+	// 3b. 屏蔽 QUIC（UDP 443）：仅对经代理内核的非直连流量生效（国内 IP 已由内核 cn4 绕过），强制回退 TCP 代理
+	if c.BlockQUIC {
+		add(M{"protocol": "quic", "action": "reject"})
+	}
 	// 4. 固定规则（pin）：全局代理 / 设备全局时也生效，例如某些网站只走指定出口
 	for _, r := range c.Rules {
 		if !r.Disabled && r.Pin {
@@ -174,7 +178,11 @@ func buildSingBox(c *Config) (M, error) {
 	}
 	// 6b. 自定义远程规则集（顺序 = 面板列表顺序；在自定义规则之后、国内直连之前）
 	for _, r := range customRS {
-		add(M{"rule_set": []string{customRSTag(r)}, "outbound": r.Outbound})
+		if r.Outbound == "block" {
+			add(M{"rule_set": []string{customRSTag(r)}, "action": "reject"})
+		} else {
+			add(M{"rule_set": []string{customRSTag(r)}, "outbound": r.Outbound})
+		}
 	}
 	// 7. 国内域名 / 国内 IP → 直连
 	add(M{"domain_suffix": []string{"cn"}, "outbound": "direct"})
@@ -228,7 +236,11 @@ func buildSingBox(c *Config) (M, error) {
 		dnsRules = append(dnsRules, m)
 	}
 	for _, r := range customRS {
-		if r.Outbound == "block" || !r.HasDomain {
+		if !r.HasDomain {
+			continue
+		}
+		if r.Outbound == "block" {
+			dnsRules = append(dnsRules, M{"rule_set": []string{customRSTag(r)}, "action": "predefined", "rcode": "NXDOMAIN"})
 			continue
 		}
 		srv := tagDNSRem

@@ -452,6 +452,62 @@ func (d *Daemon) setNewDefault(on bool) error {
 	})
 }
 
+// syncDeviceIPs：按 MAC 自动跟随设备最新 IP（无需手动配置 DHCP 静态租约）。
+func (d *Daemon) syncDeviceIPs() {
+	c := d.conf()
+	if c == nil || len(c.Devices) == 0 {
+		return
+	}
+	macToIP := map[string]string{}
+	for ip, l := range readLeases(d.leases) {
+		if isMAC(l[0]) {
+			macToIP[strings.ToLower(l[0])] = ip
+		}
+	}
+	for ip, m := range readARP(c.LAN.Iface) {
+		if isMAC(m) {
+			lm := strings.ToLower(m)
+			if _, ok := macToIP[lm]; !ok {
+				macToIP[lm] = ip
+			}
+		}
+	}
+	changed := map[string]string{} // mac -> newIP
+	var notes []string
+	for _, dv := range c.Devices {
+		if dv.MAC == "" {
+			continue
+		}
+		lm := strings.ToLower(dv.MAC)
+		if curIP, ok := macToIP[lm]; ok && curIP != "" && curIP != dv.IP {
+			changed[lm] = curIP
+			notes = append(notes, fmt.Sprintf("%s → %s", dv.Name, curIP))
+		}
+	}
+	if len(changed) == 0 {
+		return
+	}
+	if err := d.applyEdit(applyOpts{desc: "按 MAC 自动跟随设备 IP：" + strings.Join(notes, "、")}, func(m map[string]any) error {
+		var devs []Device
+		b, _ := json.Marshal(m["devices"])
+		json.Unmarshal(b, &devs)
+		hit := false
+		for i := range devs {
+			if nip, ok := changed[strings.ToLower(devs[i].MAC)]; ok && devs[i].IP != nip {
+				devs[i].IP = nip
+				hit = true
+			}
+		}
+		if !hit {
+			return errNoChange
+		}
+		m["devices"] = devs
+		return nil
+	}); err != nil && err != errNoChange {
+		d.events.add("error", "设备 MAC 跟随 IP 更新失败："+err.Error())
+	}
+}
+
 func (d *Daemon) newDeviceLoop() {
 	for {
 		select {
@@ -459,6 +515,7 @@ func (d *Daemon) newDeviceLoop() {
 			return
 		case <-time.After(30 * time.Second):
 		}
+		d.syncDeviceIPs()
 		c := d.conf()
 		if !c.Guest.NewDefault {
 			continue
