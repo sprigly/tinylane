@@ -267,7 +267,7 @@ flowchart TD
 TinyLane strictly separates persistent config from volatile telemetry to protect small router flash:
 
 ```text
-/usr/bin/tinylane                     # Single executable (core + daemon + embedded 56 KB panel)
+/usr/bin/tinylane                     # Single executable (core + daemon + embedded ~81 KB EN/ZH panel)
 /etc/tinylane/                        # [Flash] Low-frequency persistent state only
 ├── tinylane.json                     # Main configuration
 ├── egress.json                       # Cached node exit regions (invalidated by outbound fingerprint)
@@ -349,7 +349,7 @@ A: No. The setting adjusts Go's soft `GOMEMLIMIT` (excluding ~23 MB of static bi
 - **No IPv6 proxying yet**: IPv6 traffic bypasses TinyLane and DNS returns empty `AAAA` answers.
 - **In-memory telemetry only**: connection history, device activity, and 48 h charts reset on reboot.
 - **Limited benchmark scope**: memory figures are single-router observations under normal home usage; high-concurrency peak loads and head-to-head OpenClash benchmarks have not been measured yet.
-- **Prebuilt target & UI language**: prebuilt releases target `linux/arm64` only, and the web panel UI is currently Chinese only.
+- **Prebuilt target**: prebuilt releases target `linux/arm64` only; build from source for other architectures.
 - **Safe trial timer caveat**: `tinylane-safe-apply` relies on a standard background process; timed rollback is not guaranteed if the router freezes without rebooting.
 
 ---
@@ -361,7 +361,7 @@ tinylane/
 ├── src/
 │   ├── cmd/tinylane/         # Main Go source (synced into sing-box's cmd/tinylane during build)
 │   ├── include/              # Trimmed protocol registry (keeps binary & RAM lean)
-│   └── patch/                # One-line read-only sing-box DNS answer hook
+│   └── patch/                # Read-only sing-box DNS answer & ad-block tap patch
 ├── web/                      # Mobile web panel source, bundled & gzipped via assemble.py
 ├── files/                    # OpenWrt scripts (init / nft / SQM / guest Wi‑Fi / safe-apply / LuCI)
 ├── release-sigs/             # Offline-signed SHA256SUMS & Ed25519 signatures per release
