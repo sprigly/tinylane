@@ -2,11 +2,11 @@
 // ===== M6：远程规则集 · 导入 · 高级模式 · 按设备流量 · 访客 Wi‑Fi · 新设备默认访客 =====
 const UPD={daily:'每天',weekly:'每周',off:'不自动更新'};
 function rsCard(){const st=S.st,rs=st.rulesets||{},list=st.rule_sets||[];
- return `<div class="card"><h3>规则集</h3>
+ return `<div class="card"><h3>规则集 <span class="sp"></span><button class="btn soft" data-a="rsadd">＋ 添加规则集</button></h3>
 <div class="list">${['geosite-cn.srs','geoip-cn.srs'].map(f=>`<div class="set"><div>${f}<div class="mut sm2">内置 · 每周一 04:30 自动更新 · 上次 ${rs[f]?tfmt(rs[f]):'—'}</div></div><span class="tag t-dir">直连</span></div>`).join('')}
 ${list.map((r,i)=>`<div class="set rsrow ${r.disabled?'off-c':''}" data-k="rs${esc(r.name)}"><div><div class="row" style="gap:6px;flex-wrap:wrap"><b>${esc(r.name)}</b>${outTag(r.outbound)}${r.loaded?'':'<span class="tag t-blk">未加载</span>'}</div><div class="mut sm2" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(r.url)}</div><div class="mut sm2">${r.format=='source'?'JSON 源格式':'.srs 二进制'} · ${r.count?r.count+' 条':'—'}${r.has_ip?' · 含 IP 段':''} · ${UPD[r.update]||r.update} · 上次 ${esc(r.updated||'从未')}</div>${r.last_error?`<div class="sm2" style="color:var(--bad)">✗ ${esc(r.last_error)}</div>`:''}</div><div class="rowbtns trail"><button class="btn" data-rsu="${i}">更新</button><button class="btn" data-rse="${i}">编辑</button></div></div>`).join('')}</div>
-<p class="mut sm2" style="margin-top:8px">自定义规则集排在「自定义规则」之后、国内直连之前；固定规则永远最先匹配。已下载的在凌晨 04:00–06:00 按计划更新。</p>
-<div class="btns"><button class="btn" data-a="rsupd">更新内置规则集</button><button class="btn pri" data-a="rsadd">＋ 添加规则集</button></div></div>`}
+<p class="mut sm2" style="margin-top:8px">自定义规则集排在「自定义规则」之后、国内直连之前；固定规则永远最先匹配。凌晨 04:00–06:00 按计划更新。</p>
+<div class="btns"><button class="btn" data-a="rsupd">更新内置规则集</button></div></div>`}
 function rsSheet(i){const st=S.st,r=i>=0?st.rule_sets[i]:{name:'',url:'',outbound:st.main_group,update:'weekly',format:''};
  sheet(`<h3>${i>=0?'编辑规则集':'添加规则集'}</h3>
 <div class="fld"><label>名称</label><input id="rn" maxlength="40" value="${esc(r.name)}" placeholder="如：Netflix"></div>
@@ -58,16 +58,16 @@ async function rawSheet(){let r;try{r=await A('/raw')}catch(e){return toast('✗
  const show=(ok,t)=>{msg.style.color=ok?'var(--ok)':'var(--bad)';msg.innerHTML=t};
  m.querySelector('#r_x').onclick=()=>m.remove();
  m.querySelector('#r_ck').onclick=async()=>{try{const j=await A('/raw/check',{text:ta.value});show(1,'✓ 校验通过：'+j.summary.map(esc).join('；'))}catch(e){show(0,'✗ '+esc(e.message))}};
- m.querySelector('#r_ap').onclick=async e=>{let j;try{j=await A('/raw/apply',{text:ta.value})}catch(er){return show(0,'✗ '+esc(er.message))}m.remove();toast('已应用，请在 90 秒内确认');await loadState();render()}})}
+ m.querySelector('#r_ap').onclick=async()=>{try{await A('/raw/apply',{text:ta.value})}catch(er){return show(0,'✗ '+er.message)}m.remove();toast('已应用，请在 90 秒内确认');await loadState();render()}})}
 function rawBanner(){const t=S.st?.raw_pending;if(!t)return'';const left=Math.max(0,Math.round(t-Date.now()/1e3));return `<div class="banner warn" data-k="rawpend"><div style="flex:1">高级模式改动已应用，<b>${left}</b> 秒内不确认会自动恢复原配置。</div><button class="btn pri" data-a="rawok">保留</button><button class="btn" data-a="rawundo">撤销</button></div>`}
 
 // ---- 访客 ----
 function guestCard(){const st=S.st,g=st.guest,w=st.guest_wifi||{},j=st.guest_job||{};
  return `<div class="card"><h3>访客</h3><div class="list">
 <div class="set"><div>访客只允许直连<div class="mut sm2">访客设备不走代理，也不能被指定节点</div></div><div class="sw sm ${g.direct_only?'on':''}" data-gd></div></div>
-<div class="set"><div>访客 Wi‑Fi<div class="mut sm2">${w.enabled?`「${esc(w.ssid)}」· ${w.band=='2g'?'2.4 GHz':w.band=='5g'?'5 GHz':'2.4 + 5 GHz'} · ${esc(w.subnet)}${w.applied?' · '+esc(w.applied)+' 生效':''}`:'独立名称和密码，只能上网：不能访问家里设备和路由器后台，访客之间也互相隔离'}${j.running?'<br><b>'+esc(j.msg)+'</b>':j.msg?'<br>'+esc(j.msg):''}</div></div><button class="btn" data-a="gwifi">${w.enabled?'设置':'开启'}</button></div>
-<div class="set"><div>新设备默认算访客<div class="mut sm2">打开时现在的设备都记为家人；之后第一次出现的设备自动设为访客。注意：iPhone「私有无线局域网地址」轮换时会被当成新设备。</div></div><div class="sw sm ${g.new_device_default?'on':''}" data-a="gnew"></div></div>
-<div class="set"><div>已标记访客<div class="mut sm2">在「设备」页按 MAC 设为访客 / 家人</div></div><span class="mut">${(g.macs||[]).length} 台</span></div></div></div>`}
+<div class="set"><div>访客 Wi‑Fi<div class="mut sm2">${w.enabled?`「${esc(w.ssid)}」· ${w.band=='2g'?'2.4 GHz':w.band=='5g'?'5 GHz':'2.4 + 5 GHz'} · ${esc(w.subnet)}${w.applied?' · '+esc(w.applied)+' 生效':''}`:'独立名称与密码，与家庭局域网及后台完全隔离'}${j.running?'<br><b>'+esc(j.msg)+'</b>':j.msg?'<br>'+esc(j.msg):''}</div></div><button class="btn" data-a="gwifi">${w.enabled?'设置':'开启'}</button></div>
+<div class="set"><div>新设备默认算访客<div class="mut sm2">开启时现有设备记为家人，之后新连入设备自动设为访客（注意 iPhone 私有地址轮换）</div></div><div class="sw sm ${g.new_device_default?'on':''}" data-a="gnew"></div></div>
+<div class="set"><div>已标记访客<div class="mut sm2">在「设备」页通过「更多」切换访客 / 家人</div></div><span class="mut">${(g.macs||[]).length} 台</span></div></div></div>`}
 function gwifiSheet(){const w=S.st.guest_wifi||{},rnd=()=>{const a='abcdefghjkmnpqrstuvwxyz23456789';let s='';crypto.getRandomValues(new Uint32Array(10)).forEach(x=>s+=a[x%a.length]);return s};
  sheet(`<h3>访客 Wi‑Fi</h3>
 <div class="fld"><label>名称（SSID）</label><input id="gs" maxlength="32" value="${esc(w.ssid||'TinyLane-Guest')}"></div>
@@ -82,21 +82,9 @@ function gwifiSheet(){const w=S.st.guest_wifi||{},rnd=()=>{const a='abcdefghjkmn
  m.querySelector('#g_on').onclick=go(true);const off=m.querySelector('#g_off');if(off)off.onclick=go(false)})}
 function pollGuest(){let n=0;const t=setInterval(async()=>{n++;try{const j=await A('/guest/wifi');if(!j.running||n>60){clearInterval(t);await loadState();if(j.msg)toast(j.msg,!j.msg.startsWith('OK'))}}catch(e){if(n>60)clearInterval(t)}},3000)}
 
-// ---- 绑定 ----
-function bindM6(){const on=(sel,fn)=>document.querySelectorAll('#view '+sel+',.sheet '+sel).forEach(e=>e.onclick=ev=>{ev.stopPropagation();fn(e,ev)});const st=S.st;
- on('[data-a=rsadd]',()=>rsSheet(-1));
- on('[data-rse]',e=>rsSheet(+e.dataset.rse));
- on('[data-rsu]',e=>act('/ruleset/update',{name:st.rule_sets[+e.dataset.rsu].name},'规则集已更新',e));
- on('[data-a=import]',importSheet);
- on('[data-a=raw]',rawSheet);
- on('[data-a=rawok]',e=>act('/raw/confirm',{},'已保留改动',e));
- on('[data-a=rawundo]',e=>act('/raw/rollback',{},'已恢复原配置',e));
- on('[data-a=gwifi]',gwifiSheet);
- on('[data-a=gnew]',()=>{const v=!st.guest.new_device_default;if(v)confirmSheet('打开「新设备默认算访客」？','现在在线和有租约的设备都会记为家人。之后新出现的设备只能直连上网，直到你在设备页把它设为家人。',()=>act('/guest/newdefault',{on:true},'已开启'));else act('/guest/newdefault',{on:false},'已关闭')});
-}
 setInterval(()=>{const b=document.querySelector('[data-k=rawpend] b');if(b&&S.st?.raw_pending){b.textContent=Math.max(0,Math.round(S.st.raw_pending-Date.now()/1e3))}},1000);
-// ---- iOS 大标题折叠：往下滚时导航栏出现细线和居中小标题 ----
-(()=>{const hd=document.querySelector('header'),nt=document.getElementById('ntitle');let on=null;
- const up=()=>{const s=scrollY>28;if(s!==on){on=s;hd.classList.toggle('scrolled',s)}if(s&&nt){const h=document.querySelector('#view h2');const t=h?(h.firstChild?.textContent||'').trim():'';if(nt.textContent!==t)nt.textContent=t}};
- addEventListener('scroll',up,{passive:true});setInterval(up,800);
+// ---- iOS 大标题折叠（事件驱动，不再定时空转轮询）----
+(()=>{const hd=document.querySelector('header');let on=null;
+ const up=()=>{const s=scrollY>28;if(s!==on){on=s;hd.classList.toggle('scrolled',s)}if(s)syncTitle()};
+ addEventListener('scroll',up,{passive:true});
  const f=document.getElementById('ftr');const ft=setInterval(()=>{if(f&&S.st&&!f.dataset.v){f.dataset.v=1;f.textContent='TinyLane '+S.st.version+' · sing-box 1.14.4';clearInterval(ft)}},1500)})();

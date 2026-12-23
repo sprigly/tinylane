@@ -592,8 +592,9 @@ func (d *Daemon) runScript(arg string) error {
 var errNoChange = errors.New("没有变化")
 
 type applyOpts struct {
-	hot  bool   // 已经经 clash_api 热生效（如模式），只落盘，不重载内核
-	desc string // 事件描述（空 = 不记）
+	hot      bool   // 已经经 clash_api 热生效（如模式），只落盘，不重载内核
+	metaOnly bool   // 只改元信息（备注/看门狗/自动更新/导入设置等），不碰 sing-box / nft / SQM，避免 genSB 峰值内存
+	desc     string // 事件描述（空 = 不记）
 }
 
 // applyEdit：读原始 JSON（保留未知字段）→ mutate → 校验（loadConfig，含组规则）→ 生成 + sing-box check
@@ -624,6 +625,22 @@ func (d *Daemon) applyEdit(o applyOpts, mutate func(m map[string]any) error) err
 	}
 	if c.ClashAPI.Secret == "" {
 		return fmt.Errorf("clash_api.secret 不能为空")
+	}
+	if o.metaOnly {
+		if err := writeFileAtomic(d.cfgPath+".prev", orig, 0o600); err != nil {
+			return err
+		}
+		if err := writeFileAtomic(d.cfgPath, newRaw, 0o600); err != nil {
+			return err
+		}
+		d.setConfig(c)
+		if d.runDir != "" {
+			d.writeMemLimit(c)
+		}
+		if o.desc != "" {
+			d.events.add("config", o.desc)
+		}
+		return nil
 	}
 	sbData, err := genSB(c)
 	if err != nil {
@@ -675,6 +692,9 @@ func (d *Daemon) applyEdit(o applyOpts, mutate func(m map[string]any) error) err
 		}
 	}
 	d.setConfig(c)
+	if d.runDir != "" {
+		d.writeMemLimit(c)
+	}
 	go d.applySQM(c, false)
 	if needReload {
 		if err := d.hotReload(); err != nil {

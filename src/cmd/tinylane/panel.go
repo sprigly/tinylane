@@ -8,6 +8,7 @@ import (
 	"bufio"
 	"bytes"
 	"compress/gzip"
+	"crypto/sha256"
 	_ "embed"
 	"encoding/json"
 	"flag"
@@ -28,6 +29,11 @@ import (
 
 //go:embed webui.html.gz
 var webUI []byte
+
+var webUIETag = func() string {
+	sum := sha256.Sum256(webUI)
+	return fmt.Sprintf(`W/"%s-%x"`, tlVersion, sum[:4])
+}()
 
 type Panel struct {
 	d         *Daemon
@@ -113,6 +119,13 @@ func (p *Panel) index(w http.ResponseWriter, r *http.Request) {
 	secHeaders(w)
 	// 允许被同一台路由器上的 LuCI（任意端口）嵌入；其它站点不能嵌入
 	w.Header().Del("X-Frame-Options")
+	w.Header().Set("Cache-Control", "no-cache")
+	w.Header().Set("ETag", webUIETag)
+	w.Header().Set("Vary", "Accept-Encoding")
+	if inm := r.Header.Get("If-None-Match"); inm != "" && strings.Contains(inm, webUIETag) {
+		w.WriteHeader(http.StatusNotModified)
+		return
+	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Content-Security-Policy", "default-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; frame-ancestors "+frameAncestors(r))
 	if strings.Contains(r.Header.Get("Accept-Encoding"), "gzip") {
@@ -341,10 +354,22 @@ func (p *Panel) routes() map[string]handler {
 			if mode != "rule" && mode != "global" && mode != "direct" {
 				return nil, fmt.Errorf("模式无效")
 			}
+			prev := ""
+			if c := d.conf(); c != nil {
+				prev = c.Mode
+			}
 			if err := d.clash().do("PATCH", "/configs", map[string]string{"mode": mode}, nil); err != nil {
 				return nil, err
 			}
-			return nil, d.applyEdit(applyOpts{hot: true, desc: "运行模式 → " + modeCN(mode)}, func(m map[string]any) error { m["mode"] = mode; return nil })
+			err := d.applyEdit(applyOpts{hot: true, desc: "运行模式 → " + modeCN(mode)}, func(m map[string]any) error { m["mode"] = mode; return nil })
+			if err == nil && prev != "" && prev != mode {
+				go func(c *apiClient) {
+					if c != nil && d.ctx != nil {
+						c.doCtx(d.ctx, 2*time.Second, "DELETE", "/connections", nil, nil)
+					}
+				}(d.clash())
+			}
+			return nil, err
 		},
 		"POST /enabled": func(r *http.Request, in map[string]json.RawMessage) (any, error) {
 			return nil, d.setEnabled(getb(in, "on"))
@@ -491,10 +516,13 @@ func (p *Panel) routes() map[string]handler {
 			if to < 1 || to > 120 {
 				return nil, fmt.Errorf("直连超时只能是 1–120 秒")
 			}
-			return nil, d.applyEdit(applyOpts{desc: "国内直连优化设置已保存"}, func(m map[string]any) error {
-				if q.Iface == "" {
-					q.Iface = "wan"
-				}
+			if q.Iface == "" {
+				q.Iface = "wan"
+			}
+			old := d.conf()
+			oldBypass := old != nil && (old.KernelCNBypass == nil || *old.KernelCNBypass)
+			metaOnly := old != nil && q == old.SQM && by == oldBypass && to == old.DirectTimeoutS
+			return nil, d.applyEdit(applyOpts{metaOnly: metaOnly, desc: "国内直连优化设置已保存"}, func(m map[string]any) error {
 				m["sqm"] = q
 				m["kernel_cn_bypass"] = by
 				m["direct_connect_timeout_s"] = to
@@ -522,7 +550,7 @@ func (p *Panel) routes() map[string]handler {
 			if err != nil {
 				return nil, err
 			}
-			err = d.applyEdit(applyOpts{desc: "自动切换设置已保存"}, func(m map[string]any) error {
+			err = d.applyEdit(applyOpts{metaOnly: true, desc: "自动切换设置已保存"}, func(m map[string]any) error {
 				wm, _ := m["watchdog"].(map[string]any)
 				if wm == nil {
 					wm = map[string]any{}
@@ -649,7 +677,7 @@ func (p *Panel) routes() map[string]handler {
 			if hasType && typ != "" && typ != "phone" && typ != "computer" && typ != "tablet" && typ != "tv" && typ != "other" {
 				return nil, fmt.Errorf("设备类型无效")
 			}
-			return nil, d.applyEdit(applyOpts{}, func(m map[string]any) error {
+			return nil, d.applyEdit(applyOpts{metaOnly: true}, func(m map[string]any) error {
 				if hasType {
 					di, _ := m["device_info"].(map[string]any)
 					if di == nil {
@@ -752,7 +780,7 @@ func (p *Panel) routes() map[string]handler {
 			return map[string]int{"queued": d.egress.enqueue(names)}, nil
 		},
 		"POST /import/settings": func(r *http.Request, in map[string]json.RawMessage) (any, error) {
-			return nil, d.applyEdit(applyOpts{desc: "导入设置已保存"}, func(m map[string]any) error {
+			return nil, d.applyEdit(applyOpts{metaOnly: true, desc: "导入设置已保存"}, func(m map[string]any) error {
 				if _, ok := in["import_exclude"]; ok {
 					v := strings.TrimSpace(gets(in, "import_exclude"))
 					if v == defaultImportExclude {
@@ -791,7 +819,7 @@ func (p *Panel) routes() map[string]handler {
 		"POST /sub/save": func(r *http.Request, in map[string]json.RawMessage) (any, error) {
 			idx := geti(in, "index")
 			s := Sub{Name: strings.TrimSpace(gets(in, "name")), URL: strings.TrimSpace(gets(in, "url")), Auto: gets(in, "auto")}
-			return nil, d.applyEdit(applyOpts{desc: "订阅「" + s.Name + "」已保存"}, func(m map[string]any) error {
+			return nil, d.applyEdit(applyOpts{metaOnly: true, desc: "订阅「" + s.Name + "」已保存"}, func(m map[string]any) error {
 				var subs []Sub
 				b, _ := json.Marshal(m["subscriptions"])
 				json.Unmarshal(b, &subs)

@@ -148,7 +148,7 @@ func (m *RuleSetManager) install(c *Config, r CustomRuleSet, data []byte, st rsS
 	path := customRSPath(c, r)
 	old, oldErr := os.ReadFile(path)
 	if oldErr == nil && bytes.Equal(old, data) {
-		return m.d.applyEdit(applyOpts{}, func(mm map[string]any) error { return setRSFields(mm, r.Name, st, "") })
+		return m.d.applyEdit(applyOpts{metaOnly: true}, func(mm map[string]any) error { return setRSFields(mm, r.Name, st, "") })
 	}
 	if err := writeFileAtomic(path, data, 0o644); err != nil {
 		return err
@@ -200,7 +200,7 @@ func setRSFields(mm map[string]any, name string, st rsStat, lastErr string) erro
 }
 
 func (m *RuleSetManager) setErr(name, msg string) {
-	m.d.applyEdit(applyOpts{}, func(mm map[string]any) error { return setRSFields(mm, name, rsStat{}, msg) })
+	m.d.applyEdit(applyOpts{metaOnly: true}, func(mm map[string]any) error { return setRSFields(mm, name, rsStat{}, msg) })
 }
 
 func rsDue(r CustomRuleSet, now time.Time) bool {

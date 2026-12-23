@@ -1814,7 +1814,7 @@ func (p *Panel) routesM11() map[string]handler {
 			if on {
 				desc = "自动更新已打开（只在 4:00 更新正式版）"
 			}
-			return nil, d.applyEdit(applyOpts{desc: desc}, func(m map[string]any) error {
+			return nil, d.applyEdit(applyOpts{metaOnly: true, desc: desc}, func(m map[string]any) error {
 				um, _ := m["update"].(map[string]any)
 				if um == nil {
 					um = map[string]any{}

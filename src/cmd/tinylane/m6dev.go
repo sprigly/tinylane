@@ -340,7 +340,7 @@ func (d *Daemon) applyGuestWifi(g GuestWifi) error {
 		msg := lastLines(strings.TrimSpace(string(out)), 1)
 		ok := err == nil && strings.HasPrefix(msg, "OK")
 		if ok && g.Enabled {
-			d.applyEdit(applyOpts{}, func(m map[string]any) error {
+			d.applyEdit(applyOpts{metaOnly: true}, func(m map[string]any) error {
 				gw, _ := m["guest_wifi"].(map[string]any)
 				if gw != nil {
 					gw["applied"] = time.Now().In(cst).Format("2006-01-02 15:04")
@@ -350,7 +350,7 @@ func (d *Daemon) applyGuestWifi(g GuestWifi) error {
 		}
 		if !ok && g.Enabled {
 			// 自检失败已撤回：配置里也关掉，避免下次开机又试
-			d.applyEdit(applyOpts{}, func(m map[string]any) error {
+			d.applyEdit(applyOpts{metaOnly: true}, func(m map[string]any) error {
 				if gw, _ := m["guest_wifi"].(map[string]any); gw != nil {
 					gw["enabled"] = false
 				}
@@ -425,7 +425,7 @@ func (d *Daemon) seenNow() map[string]string {
 func (d *Daemon) setNewDefault(on bool) error {
 	seen := d.seenNow()
 	now := time.Now().Unix()
-	return d.applyEdit(applyOpts{desc: map[bool]string{true: "新设备默认访客：已开启（现有设备记为家人）", false: "新设备默认访客：已关闭"}[on]}, func(m map[string]any) error {
+	return d.applyEdit(applyOpts{metaOnly: true, desc: map[bool]string{true: "新设备默认访客：已开启（现有设备记为家人）", false: "新设备默认访客：已关闭"}[on]}, func(m map[string]any) error {
 		g, _ := m["guest"].(map[string]any)
 		if g == nil {
 			g = map[string]any{}

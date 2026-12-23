@@ -681,7 +681,7 @@ func (s *SubManager) Apply(idx int, auto bool) (*SubDiff, error) {
 }
 
 func (s *SubManager) setErr(name, msg string) {
-	s.d.applyEdit(applyOpts{}, func(m map[string]any) error {
+	s.d.applyEdit(applyOpts{metaOnly: true}, func(m map[string]any) error {
 		var subs []Sub
 		b, _ := json.Marshal(m["subscriptions"])
 		json.Unmarshal(b, &subs)

@@ -199,7 +199,7 @@ func (p *Panel) routesM6() map[string]handler {
 			if !fileExists(d.guestScript()) {
 				return nil, fmt.Errorf("缺少 %s", d.guestScript())
 			}
-			if err := d.applyEdit(applyOpts{desc: map[bool]string{true: "访客 Wi‑Fi「" + g.SSID + "」：开启中", false: "访客 Wi‑Fi：关闭中"}[g.Enabled]}, func(m map[string]any) error {
+			if err := d.applyEdit(applyOpts{metaOnly: true, desc: map[bool]string{true: "访客 Wi‑Fi「" + g.SSID + "」：开启中", false: "访客 Wi‑Fi：关闭中"}[g.Enabled]}, func(m map[string]any) error {
 				prev, _ := m["guest_wifi"].(map[string]any)
 				e := map[string]any{"enabled": g.Enabled, "ssid": g.SSID, "key": g.Key, "band": g.Band, "subnet": g.Subnet}
 				if g.CheckPing != "" {
