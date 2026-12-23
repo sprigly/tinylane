@@ -707,12 +707,12 @@ func TestM11CheckIntervalAndETag(t *testing.T) {
 			return
 		}
 		w.Header().Set("ETag", `"rel-etag-1"`)
-		json.NewEncoder(w).Encode(ghRelease{
-			Tag: "v0.6.0",
-			Assets: []ghAsset{
-				{Name: "tinylane-0.6.0-linux-" + runtime.GOARCH + ".gz", Size: 1024, URL: "http://example.invalid/gz"},
-				{Name: "SHA256SUMS-" + runtime.GOARCH + ".txt", Size: 64, URL: "http://example.invalid/sums"},
-				{Name: "SHA256SUMS-" + runtime.GOARCH + ".txt.sig", Size: 88, URL: "http://example.invalid/sig"},
+		json.NewEncoder(w).Encode(map[string]any{
+			"tag_name": "v0.6.0",
+			"assets": []map[string]any{
+				{"name": "tinylane-0.6.0-linux-" + runtime.GOARCH + ".gz", "size": 1024, "browser_download_url": "http://example.invalid/gz"},
+				{"name": "SHA256SUMS-" + runtime.GOARCH + ".txt", "size": 64, "browser_download_url": "http://example.invalid/sums"},
+				{"name": "SHA256SUMS-" + runtime.GOARCH + ".txt.sig", "size": 88, "browser_download_url": "http://example.invalid/sig"},
 			},
 		})
 	}))
