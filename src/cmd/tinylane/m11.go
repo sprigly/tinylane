@@ -196,6 +196,7 @@ func checkBinary(gzPath, wantSHA, ver, arch string) (int64, error) {
 	if err != nil {
 		return 0, fmt.Errorf("压缩包损坏：%v", err)
 	}
+	defer zr.Close()
 	h := sha256.New()
 	var head [20]byte
 	n0, _ := io.ReadFull(zr, head[:])
@@ -243,6 +244,9 @@ func checkBinary(gzPath, wantSHA, ver, arch string) (int64, error) {
 			return 0, fmt.Errorf("解压失败：%v", err)
 		}
 	}
+	if err := zr.Close(); err != nil {
+		return 0, fmt.Errorf("压缩包校验失败：%v", err)
+	}
 	if wantSHA != "" && hex.EncodeToString(h.Sum(nil)) != wantSHA {
 		return 0, errors.New("程序 sha256 和签名清单不一致")
 	}
@@ -250,17 +254,6 @@ func checkBinary(gzPath, wantSHA, ver, arch string) (int64, error) {
 		return 0, fmt.Errorf("程序里找不到版本号 %s", ver)
 	}
 	return total, nil
-}
-
-func fileSHA(p string) (string, int64, error) {
-	f, err := os.Open(p)
-	if err != nil {
-		return "", 0, err
-	}
-	defer f.Close()
-	h := sha256.New()
-	n, err := io.Copy(h, f)
-	return hex.EncodeToString(h.Sum(nil)), n, err
 }
 
 func gunzipSHA(p string) (string, error) {
@@ -273,8 +266,12 @@ func gunzipSHA(p string) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	defer zr.Close()
 	h := sha256.New()
 	if _, err := io.Copy(h, zr); err != nil {
+		return "", err
+	}
+	if err := zr.Close(); err != nil {
 		return "", err
 	}
 	return hex.EncodeToString(h.Sum(nil)), nil

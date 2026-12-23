@@ -16,6 +16,7 @@ import (
 	"fmt"
 	"io"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -518,7 +519,7 @@ func (t *lineTap) Write(p []byte) (int, error) {
 
 func (d *Daemon) coreErrs() *coreErrCounter {
 	d.coreErrOnce.Do(func() {
-		var lastEv time.Time
+		var lastEv atomic.Int64
 		d.cerr = &coreErrCounter{
 			limit: func() int { return coreErrN(d.conf()) },
 			onKick: func(n int) {
@@ -526,8 +527,9 @@ func (d *Daemon) coreErrs() *coreErrCounter {
 					return
 				}
 				d.wd.KickFast()
-				if time.Since(lastEv) > 10*time.Minute {
-					lastEv = time.Now()
+				now := time.Now().Unix()
+				prev := lastEv.Load()
+				if now-prev > 600 && lastEv.CompareAndSwap(prev, now) {
 					d.events.add("system", fmt.Sprintf("内核 20 秒内报了 %d 条连接超时，立即复测当前节点（10 分钟内不再重复记录）", n))
 				}
 			},

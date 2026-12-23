@@ -22,6 +22,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -37,7 +38,10 @@ type nameMatcher struct {
 	keys []string
 }
 
-var matcherCache sync.Map // string → *nameMatcher
+var (
+	matcherCache  sync.Map // string → *nameMatcher（最多缓存 128 条，避免长期运行无限增长）
+	matcherCacheN atomic.Int32
+)
 
 func compileMatcher(p string) (*nameMatcher, error) {
 	p = strings.TrimSpace(p)
@@ -67,7 +71,11 @@ func compileMatcher(p string) (*nameMatcher, error) {
 			return nil, nil
 		}
 	}
-	matcherCache.Store(p, m)
+	if matcherCacheN.Load() < 128 {
+		if _, loaded := matcherCache.LoadOrStore(p, m); !loaded {
+			matcherCacheN.Add(1)
+		}
+	}
 	return m, nil
 }
 

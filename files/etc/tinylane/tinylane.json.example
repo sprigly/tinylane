@@ -88,7 +88,7 @@
       "outbound": "direct"
     },
     {
-      "name": "测速/探测专用（看门狗 M2 也用）",
+      "name": "测速/探测专用",
       "domain": [
         "speed.cloudflare.com"
       ],

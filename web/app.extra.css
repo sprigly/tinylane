@@ -1,7 +1,6 @@
 
 .banner.bad{background:color-mix(in srgb,var(--bad) 14%,transparent);border-color:var(--bad);color:var(--tx)}
 .toast.bad{background:var(--bad);color:#fff;max-width:92vw;text-align:center;border-radius:14px}
-.dis{opacity:.55;cursor:default}
 a.btn{text-decoration:none;color:inherit;display:inline-block}
 .nm.dl:hover div{color:var(--acc)}
 #login{padding:6px 2px}

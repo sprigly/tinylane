@@ -452,7 +452,7 @@ func (s *SubManager) fetch(sub Sub, ua string) ([]byte, error) {
 	}
 	if c.MixedListen != "" { // 直连失败 → 经代理再试
 		px, _ := url.Parse("http://" + c.MixedListen)
-		hc := &http.Client{Timeout: 60 * time.Second, Transport: &http.Transport{Proxy: http.ProxyURL(px)}}
+		hc := &http.Client{Timeout: 60 * time.Second, Transport: &http.Transport{Proxy: http.ProxyURL(px), DisableKeepAlives: true}}
 		if d2, err2 := try(hc); err2 == nil {
 			return d2, nil
 		}

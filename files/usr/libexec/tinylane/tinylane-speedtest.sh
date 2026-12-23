@@ -5,6 +5,7 @@ ROUNDS=${1:-3}; G=${2:-测速}
 CONF=${TL_CONF:-/etc/tinylane/tinylane.json}
 TL=${TL_BIN:-tinylane}
 UP=/tmp/tl-up2m
+trap 'rm -f "$UP" /tmp/tl-nodes' EXIT INT TERM
 dd if=/dev/urandom of=$UP bs=1024 count=2048 2>/dev/null
 ORIG=$($TL select -i "$CONF" "$G" | sed -n 's/^\* //p')
 kbs() { awk -v b="$1" 'BEGIN{printf "%.0f KB/s", b/1024}'; }

@@ -1,7 +1,7 @@
 package main
 
 // M6：远程规则集、导入（订阅/配置/规则，先预览后应用）、高级模式（原始 JSON 编辑 + 90 秒未确认自动回滚）、
-// 安全保护（导入/高级模式不能删掉禁止规则和固定规则）、看门狗「上游整体断网不切换」判定。
+// 安全保护（导入/高级模式不能删掉固定规则和远程运维链路）、看门狗「上游整体断网不切换」判定。
 
 import (
 	"bytes"
@@ -11,11 +11,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"net"
-	"net/http"
 	"os"
 	"path/filepath"
 	"regexp"
-	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -391,8 +389,6 @@ func (d *Daemon) parseRawCandidate(text string) (map[string]any, *Config, error)
 	}
 	return m, c, nil
 }
-
-var reOffset = regexp.MustCompile(`offset (\d+)`)
 
 func jsonErrPos(text string, err error) string {
 	if se, ok := err.(*json.SyntaxError); ok {
@@ -934,16 +930,3 @@ func upstreamOK() bool {
 }
 
 var upstreamCheck = upstreamOK // 测试可替换
-
-// ---------------- 杂项 ----------------
-
-func sortedRSNames(c *Config) []string {
-	var n []string
-	for _, r := range c.CustomRuleSets {
-		n = append(n, r.Name)
-	}
-	sort.Strings(n)
-	return n
-}
-
-var _ = http.StatusOK

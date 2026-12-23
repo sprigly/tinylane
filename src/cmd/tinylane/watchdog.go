@@ -12,13 +12,11 @@ package main
 
 import (
 	"bytes"
-	"context"
 	"crypto/rand"
 	"fmt"
 	"io"
 	"net/http"
 	"net/url"
-	"sort"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -613,15 +611,3 @@ func indexOf(a []string, s string) int {
 	}
 	return -1
 }
-
-// 给面板：按名字排序的节点健康列表
-func sortedNames(m map[string]NodeHealth) []string {
-	k := make([]string, 0, len(m))
-	for s := range m {
-		k = append(k, s)
-	}
-	sort.Strings(k)
-	return k
-}
-
-var _ = context.Background

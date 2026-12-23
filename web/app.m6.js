@@ -51,7 +51,7 @@ async function rawSheet(){let r;try{r=await A('/raw')}catch(e){return toast('✗
  sheet(`<h3>高级模式 · 原始配置</h3><div class="seg" id="rv" style="margin-bottom:10px"><button data-v="cfg" class="on">TinyLane 配置（可编辑）</button><button data-v="sb">生成的 sing-box（只读）</button></div>
 <textarea id="rt" class="mono code" spellcheck="false" autocapitalize="off" autocorrect="off" rows="16">${esc(r.text)}</textarea>
 <div id="r_msg" class="sm2" style="margin-top:8px"></div>
-<p class="mut sm2">密钥已用 ******** 代替，保存时自动还原。应用后有 90 秒确认期：没点「保留」会自动恢复原配置。禁止规则和固定规则受保护，这里删不掉。</p>
+<p class="mut sm2">密钥已用 ******** 代替，保存时自动还原。应用后有 90 秒确认期：没点「保留」会自动恢复原配置。固定规则和远程运维链路受保护，这里删不掉。</p>
 <div class="btns"><button class="btn" id="r_ck">校验</button><button class="btn pri" id="r_ap">校验并应用</button><button class="btn" id="r_x">关闭</button></div>`,m=>{
  const ta=m.querySelector('#rt'),msg=m.querySelector('#r_msg');let cur='cfg',edit=r.text;
  m.querySelectorAll('#rv button').forEach(b=>b.onclick=()=>{if(cur=='cfg')edit=ta.value;cur=b.dataset.v;m.querySelectorAll('#rv button').forEach(x=>x.classList.toggle('on',x==b));ta.value=cur=='cfg'?edit:r.singbox;ta.readOnly=cur!='cfg';m.querySelector('#r_ck').disabled=m.querySelector('#r_ap').disabled=cur!='cfg'});
@@ -99,4 +99,4 @@ setInterval(()=>{const b=document.querySelector('[data-k=rawpend] b');if(b&&S.st
 (()=>{const hd=document.querySelector('header'),nt=document.getElementById('ntitle');let on=null;
  const up=()=>{const s=scrollY>28;if(s!==on){on=s;hd.classList.toggle('scrolled',s)}if(s&&nt){const h=document.querySelector('#view h2');const t=h?(h.firstChild?.textContent||'').trim():'';if(nt.textContent!==t)nt.textContent=t}};
  addEventListener('scroll',up,{passive:true});setInterval(up,800);
- const f=document.getElementById('ftr');setInterval(()=>{if(f&&S.st&&!f.dataset.v){f.dataset.v=1;f.textContent='TinyLane '+S.st.version+' · sing-box 1.14.4'}},1500)})();
+ const f=document.getElementById('ftr');const ft=setInterval(()=>{if(f&&S.st&&!f.dataset.v){f.dataset.v=1;f.textContent='TinyLane '+S.st.version+' · sing-box 1.14.4';clearInterval(ft)}},1500)})();

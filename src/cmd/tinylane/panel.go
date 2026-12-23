@@ -122,6 +122,7 @@ func (p *Panel) index(w http.ResponseWriter, r *http.Request) {
 	}
 	zr, err := gzip.NewReader(bytes.NewReader(webUI))
 	if err == nil {
+		defer zr.Close()
 		io.Copy(w, zr)
 	}
 }

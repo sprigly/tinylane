@@ -140,7 +140,8 @@ func (a *Acct) poll() {
 	}
 	up, down := parseAcctSet(string(out), "up4"), parseAcctSet(string(out), "down4")
 	day := now.In(cst).Format("2006-01-02")
-	if day != a.day.Day {
+	rolled := day != a.day.Day
+	if rolled {
 		a.day.Day, a.day.Tot = day, map[string][2]int64{}
 	}
 	dt := now.Sub(a.at).Seconds()
@@ -152,6 +153,13 @@ func (a *Acct) poll() {
 	}
 	for ip := range down {
 		ips[ip] = true
+	}
+	if rolled {
+		for ip := range a.day.Last {
+			if !ips[ip] {
+				delete(a.day.Last, ip)
+			}
+		}
 	}
 	for ip := range ips {
 		cur := [2]int64{up[ip], down[ip]}

@@ -120,13 +120,18 @@ func (k *KernConns) tick(now time.Time) {
 	}
 	k.ensureAcct()
 	if n := readIntFile(ctCountPath); n > kernSkipOver {
-		if !k.skip {
+		k.mu.Lock()
+		was := k.skip
+		k.skip = true
+		k.mu.Unlock()
+		if !was {
 			k.d.events.add("system", fmt.Sprintf("内核连接表有 %d 条（>%d），暂停记录内核直连连接（降到 %d 以下自动恢复）", n, kernSkipOver, kernSkipOver))
 		}
-		k.skip = true
 		return
 	}
+	k.mu.Lock()
 	k.skip = false
+	k.mu.Unlock()
 	k.setRanges(cn, c.LAN.CIDR)
 	f, err := os.Open(ctPath)
 	if err != nil {
@@ -135,7 +140,10 @@ func (k *KernConns) tick(now time.Time) {
 	t0 := time.Now()
 	newIPs := k.scan(f, now.Unix())
 	f.Close()
-	k.lastDur = time.Since(t0)
+	dur := time.Since(t0)
+	k.mu.Lock()
+	k.lastDur = dur
+	k.mu.Unlock()
 	if len(newIPs) > 0 {
 		k.resolve(newIPs)
 	}
@@ -453,6 +461,8 @@ func rdnsQuery(sock string, ips []uint32) map[uint32]string {
 func (k *KernConns) origPath() string { return filepath.Join(k.d.runDir, "ct_acct.orig") }
 
 func (k *KernConns) ensureAcct() {
+	k.mu.Lock()
+	defer k.mu.Unlock()
 	if k.acctOn {
 		return
 	}

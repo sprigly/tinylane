@@ -28,6 +28,7 @@ func httpClientDirect(dnsServer string) *http.Client {
 		DialContext:         func(ctx context.Context, n, a string) (net.Conn, error) { return dialer.DialContext(ctx, "tcp4", a) },
 		TLSHandshakeTimeout: 10 * time.Second,
 		Proxy:               nil,
+		DisableKeepAlives:   true,
 	}
 	return &http.Client{Transport: tr, Timeout: 90 * time.Second}
 }

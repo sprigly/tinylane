@@ -32,7 +32,10 @@ type psess struct {
 	checked time.Time
 }
 
-var reSID = regexp.MustCompile(`^[0-9a-f]{32}$`)
+var (
+	reSID       = regexp.MustCompile(`^[0-9a-f]{32}$`)
+	reFrameHost = regexp.MustCompile(`^[A-Za-z0-9.\-]+$|^\[[0-9a-fA-F:.]+\]$`)
+)
 
 const luciACL = "luci-app-tinylane"
 
@@ -237,11 +240,10 @@ func frameAncestors(r *http.Request) string {
 	if u, err := url.Parse("http://" + host); err == nil && u.Hostname() != "" {
 		host = u.Hostname()
 	}
-	ok := regexp.MustCompile(`^[A-Za-z0-9.\-]+$|^\[[0-9a-fA-F:.]+\]$`)
 	if strings.Contains(host, ":") && !strings.HasPrefix(host, "[") {
 		host = "[" + host + "]"
 	}
-	if !ok.MatchString(host) {
+	if !reFrameHost.MatchString(host) {
 		return "'self'"
 	}
 	return "'self' http://" + host + ":* https://" + host + ":* http://" + host + " https://" + host
