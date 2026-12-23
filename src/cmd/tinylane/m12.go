@@ -29,6 +29,66 @@ func (d *Daemon) baseCtx() context.Context {
 	return context.Background()
 }
 
+// renameGroupRefs：重命名策略组时级联更新配置内全部引用（主组、全局组、国外 DNS、规则、规则集、设备、嵌套成员）。
+func renameGroupRefs(m map[string]any, oldName, newName string) {
+	if m["main_group"] == oldName {
+		m["main_group"] = newName
+	}
+	if m["global_group"] == oldName {
+		m["global_group"] = newName
+	}
+	if dm, ok := m["dns"].(map[string]any); ok && dm["foreign_detour"] == oldName {
+		dm["foreign_detour"] = newName
+	}
+	if gs, ok := m["groups"].([]any); ok {
+		for _, g := range gs {
+			gm, _ := g.(map[string]any)
+			if gm == nil {
+				continue
+			}
+			if gm["name"] == oldName {
+				gm["name"] = newName
+				delete(gm, "label")
+			}
+			switch mem := gm["members"].(type) {
+			case []any:
+				for i, x := range mem {
+					if x == oldName {
+						mem[i] = newName
+					}
+				}
+			case []string:
+				for i, x := range mem {
+					if x == oldName {
+						mem[i] = newName
+					}
+				}
+			}
+		}
+	}
+	if rs, ok := m["rules"].([]any); ok {
+		for _, r := range rs {
+			if rm, _ := r.(map[string]any); rm != nil && rm["outbound"] == oldName {
+				rm["outbound"] = newName
+			}
+		}
+	}
+	if rsets, ok := m["rule_sets"].([]any); ok {
+		for _, r := range rsets {
+			if rm, _ := r.(map[string]any); rm != nil && rm["outbound"] == oldName {
+				rm["outbound"] = newName
+			}
+		}
+	}
+	if devs, ok := m["devices"].([]any); ok {
+		for _, d := range devs {
+			if dm, _ := d.(map[string]any); dm != nil && dm["group"] == oldName {
+				dm["group"] = newName
+			}
+		}
+	}
+}
+
 func (p *Panel) routesM12() map[string]handler {
 	d := p.d
 	return map[string]handler{

@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"net/url"
 	"reflect"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -397,11 +398,69 @@ func splitHostPort(s string) (string, int, error) {
 // ---------------- 订阅管理 ----------------
 
 type subInfo struct {
-	Up     int64 `json:"up,omitempty"`
-	Down   int64 `json:"down,omitempty"`
-	Total  int64 `json:"total,omitempty"`
-	Expire int64 `json:"expire,omitempty"`
-	Has    bool  `json:"-"`
+	Up     int64  `json:"up,omitempty"`
+	Down   int64  `json:"down,omitempty"`
+	Total  int64  `json:"total,omitempty"`
+	Expire int64  `json:"expire,omitempty"`
+	Note   string `json:"note,omitempty"`
+	Has    bool   `json:"-"`
+}
+
+var (
+	reSubPair = regexp.MustCompile(`(?i)(\d+(?:\.\d+)?)\s*([TGMK])I?B?\s*/\s*(\d+(?:\.\d+)?)\s*([TGMK])I?B?`)
+	reSubRem  = regexp.MustCompile(`(?i)(?:剩余流量|剩余|traffic)[^0-9]{0,8}(\d+(?:\.\d+)?)\s*([TGMK])I?B?`)
+	reSubExp  = regexp.MustCompile(`(?i)(?:到期|过期|expire)[^0-9]{0,12}(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})`)
+)
+
+func unitBytes(v float64, u string) int64 {
+	switch strings.ToUpper(u) {
+	case "T":
+		return int64(v * 1024 * 1024 * 1024 * 1024)
+	case "G":
+		return int64(v * 1024 * 1024 * 1024)
+	case "M":
+		return int64(v * 1024 * 1024)
+	case "K":
+		return int64(v * 1024)
+	}
+	return int64(v)
+}
+
+// mergeSubInfoFromNodes：当机场未返回 Subscription-Userinfo 响应头时，从被过滤掉的信息节点名里兜底提取流量与到期时间。
+func mergeSubInfoFromNodes(si *subInfo, filtered []string) {
+	if si == nil || len(filtered) == 0 {
+		return
+	}
+	for _, s := range filtered {
+		if si.Total == 0 {
+			if m := reSubPair.FindStringSubmatch(s); m != nil {
+				a, err1 := strconv.ParseFloat(m[1], 64)
+				b, err2 := strconv.ParseFloat(m[3], 64)
+				if err1 == nil && err2 == nil && b > 0 {
+					si.Down = unitBytes(a, m[2])
+					si.Total = unitBytes(b, m[4])
+					si.Has = true
+				}
+			}
+		}
+		if si.Total == 0 && si.Note == "" {
+			if m := reSubRem.FindStringSubmatch(s); m != nil {
+				si.Note = fmt.Sprintf("剩余流量 %s %sB", m[1], strings.ToUpper(m[2]))
+				si.Has = true
+			}
+		}
+		if si.Expire == 0 {
+			if m := reSubExp.FindStringSubmatch(s); m != nil {
+				y, _ := strconv.Atoi(m[1])
+				mo, _ := strconv.Atoi(m[2])
+				da, _ := strconv.Atoi(m[3])
+				if y >= 2020 && mo >= 1 && mo <= 12 && da >= 1 && da <= 31 {
+					si.Expire = time.Date(y, time.Month(mo), da, 23, 59, 59, 0, cst).Unix()
+					si.Has = true
+				}
+			}
+		}
+	}
 }
 
 // parseSubUserinfo：解析标准机场响应头 Subscription-Userinfo: upload=1; download=2; total=3; expire=4
@@ -547,6 +606,7 @@ func (s *SubManager) Preview(idx int) (*SubDiff, error) {
 		return nil, err
 	}
 	nodes, filtered := filterInfoNodes(nodes, c.importExclude())
+	mergeSubInfoFromNodes(&info, filtered)
 	if len(nodes) == 0 {
 		return nil, fmt.Errorf("订阅里只有信息条目，没有可用节点")
 	}
@@ -724,6 +784,7 @@ func (s *SubManager) Apply(idx int, auto bool) (*SubDiff, error) {
 			cur.Subs[si].SubDown = p.info.Down
 			cur.Subs[si].SubTotal = p.info.Total
 			cur.Subs[si].SubExpire = p.info.Expire
+			cur.Subs[si].SubNote = p.info.Note
 		}
 		m["nodes"] = merged
 		m["groups"] = cur.Groups

@@ -432,16 +432,73 @@ func (p *Panel) routes() map[string]handler {
 		},
 		"POST /group": func(r *http.Request, in map[string]json.RawMessage) (any, error) {
 			name := gets(in, "name")
-			return nil, d.applyEdit(applyOpts{desc: "组「" + name + "」已修改"}, func(m map[string]any) error {
+			newName := strings.TrimSpace(gets(in, "new_name"))
+			rename := newName != "" && newName != name
+			if rename {
+				if len([]rune(newName)) > 40 || len(newName) > 64 || strings.ContainsAny(newName, "\"\\\r\n") {
+					return nil, fmt.Errorf("组名称无效（1–40 个字符，不能含引号或反斜杠）")
+				}
+				c := d.conf()
+				if _, ok := nodeMap(c)[newName]; ok || newName == "direct" || newName == "block" || newName == probeTag {
+					return nil, fmt.Errorf("名称「%s」已被占用", newName)
+				}
+				if _, ok := findGroup(c, newName); ok {
+					return nil, fmt.Errorf("已有同名组「%s」", newName)
+				}
+			}
+			desc := "组「" + name + "」已修改"
+			if rename {
+				desc = fmt.Sprintf("组「%s」已改名为「%s」", name, newName)
+			}
+			err := d.applyEdit(applyOpts{desc: desc}, func(m map[string]any) error {
 				gs, _ := m["groups"].([]any)
 				for _, g := range gs {
 					gm, ok := g.(map[string]any)
 					if !ok || gm["name"] != name {
 						continue
 					}
-					return applyGroupFields(gm, in, false)
+					if err := applyGroupFields(gm, in, false); err != nil {
+						return err
+					}
+					if rename {
+						renameGroupRefs(m, name, newName)
+					}
+					return nil
 				}
 				return fmt.Errorf("没有组 %q", name)
+			})
+			if err == nil && rename && d.wd != nil {
+				d.wd.RenameGroup(name, newName)
+			}
+			return nil, err
+		},
+		"POST /group/reorder": func(r *http.Request, in map[string]json.RawMessage) (any, error) {
+			var names []string
+			if err := json.Unmarshal(in["names"], &names); err != nil || len(names) == 0 {
+				return nil, fmt.Errorf("分组顺序格式无效")
+			}
+			return nil, d.applyEdit(applyOpts{metaOnly: true, desc: "策略组顺序已调整"}, func(m map[string]any) error {
+				gs, _ := m["groups"].([]any)
+				if len(names) != len(gs) {
+					return fmt.Errorf("分组数量不匹配")
+				}
+				by := map[string]any{}
+				for _, g := range gs {
+					if gm, _ := g.(map[string]any); gm != nil {
+						by[fmt.Sprint(gm["name"])] = g
+					}
+				}
+				seen := map[string]bool{}
+				out := make([]any, 0, len(gs))
+				for _, n := range names {
+					if seen[n] || by[n] == nil {
+						return fmt.Errorf("分组顺序包含重复或未知组：%s", n)
+					}
+					seen[n] = true
+					out = append(out, by[n])
+				}
+				m["groups"] = out
+				return nil
 			})
 		},
 		// M7：新建 / 删除组
@@ -854,7 +911,7 @@ func (p *Panel) routes() map[string]handler {
 						return fmt.Errorf("订阅名称不能修改（节点按名称归属）")
 					}
 					s.Updated, s.Count, s.UA = subs[idx].Updated, subs[idx].Count, subs[idx].UA
-					s.SubUp, s.SubDown, s.SubTotal, s.SubExpire = subs[idx].SubUp, subs[idx].SubDown, subs[idx].SubTotal, subs[idx].SubExpire
+					s.SubUp, s.SubDown, s.SubTotal, s.SubExpire, s.SubNote = subs[idx].SubUp, subs[idx].SubDown, subs[idx].SubTotal, subs[idx].SubExpire, subs[idx].SubNote
 					subs[idx] = s
 				} else {
 					subs = append(subs, s)

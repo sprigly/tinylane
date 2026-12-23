@@ -117,6 +117,18 @@ func (w *Watchdog) Release(group string) {
 	w.Kick()
 }
 
+func (w *Watchdog) RenameGroup(oldName, newName string) {
+	if w == nil || oldName == "" || newName == "" || oldName == newName {
+		return
+	}
+	w.mu.Lock()
+	if gs, ok := w.groups[oldName]; ok {
+		w.groups[newName] = gs
+		delete(w.groups, oldName)
+	}
+	w.mu.Unlock()
+}
+
 func (w *Watchdog) Kick() {
 	w.fullReq.Store(true)
 	select {

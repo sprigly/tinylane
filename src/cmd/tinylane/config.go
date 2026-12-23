@@ -196,6 +196,7 @@ type Sub struct {
 	SubDown   int64  `json:"sub_down,omitempty"`   // 下载已用字节
 	SubTotal  int64  `json:"sub_total,omitempty"`  // 总流量配额字节
 	SubExpire int64  `json:"sub_expire,omitempty"` // 到期时间戳（秒，0=未知/无限）
+	SubNote   string `json:"sub_note,omitempty"`   // 无响应头时从信息条目提取的兜底流量提示
 }
 
 type NotifyConf struct {

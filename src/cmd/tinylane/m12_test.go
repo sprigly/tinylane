@@ -131,3 +131,59 @@ func TestNotifyPayloadAndDelivery(t *testing.T) {
 		t.Fatalf("expected 30s dedup to block immediate duplicate")
 	}
 }
+
+func TestRenameGroupRefs(t *testing.T) {
+	raw := `{
+		"main_group":"主线路",
+		"global_group":"主线路",
+		"dns":{"foreign_detour":"主线路"},
+		"groups":[
+			{"name":"主线路","label":"旧标签","type":"failover","members":["n1"]},
+			{"name":"备用","type":"select","members":["主线路","n1"]}
+		],
+		"rules":[{"name":"r1","outbound":"主线路","domain":["a.com"]}],
+		"rule_sets":[{"name":"rs1","outbound":"主线路","url":"https://x/a.srs"}],
+		"devices":[{"name":"d1","ip":"192.168.1.10","mode":"intl","group":"主线路"}]
+	}`
+	var m map[string]any
+	if err := json.Unmarshal([]byte(raw), &m); err != nil {
+		t.Fatal(err)
+	}
+	renameGroupRefs(m, "主线路", "主力出口")
+	if m["main_group"] != "主力出口" || m["global_group"] != "主力出口" {
+		t.Fatalf("top-level group refs not updated: %v / %v", m["main_group"], m["global_group"])
+	}
+	if m["dns"].(map[string]any)["foreign_detour"] != "主力出口" {
+		t.Fatalf("dns foreign_detour not updated")
+	}
+	gs := m["groups"].([]any)
+	g0 := gs[0].(map[string]any)
+	if g0["name"] != "主力出口" || g0["label"] != nil {
+		t.Fatalf("group name/label not updated: %+v", g0)
+	}
+	if gs[1].(map[string]any)["members"].([]any)[0] != "主力出口" {
+		t.Fatalf("nested group member not updated")
+	}
+	if m["rules"].([]any)[0].(map[string]any)["outbound"] != "主力出口" {
+		t.Fatalf("rule outbound not updated")
+	}
+	if m["rule_sets"].([]any)[0].(map[string]any)["outbound"] != "主力出口" {
+		t.Fatalf("rule_set outbound not updated")
+	}
+	if m["devices"].([]any)[0].(map[string]any)["group"] != "主力出口" {
+		t.Fatalf("device group not updated")
+	}
+}
+
+func TestMergeSubInfoFromNodes(t *testing.T) {
+	var si subInfo
+	mergeSubInfoFromNodes(&si, []string{"剩余流量：85.2 GB", "套餐到期：2027-01-15"})
+	if !si.Has || si.Note != "剩余流量 85.2 GB" || si.Expire == 0 {
+		t.Fatalf("unexpected fallback subInfo: %+v", si)
+	}
+	var si2 subInfo
+	mergeSubInfoFromNodes(&si2, []string{"已用流量 25.5 GB / 200 GB"})
+	if !si2.Has || si2.Total <= si2.Down || si2.Down == 0 {
+		t.Fatalf("expected pair quota parse, got %+v", si2)
+	}
+}
