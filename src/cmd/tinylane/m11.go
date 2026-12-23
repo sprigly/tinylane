@@ -1094,8 +1094,8 @@ func (u *Updater) Start(ver string, auto bool) error {
 	if rr.Missing != "" {
 		return fmt.Errorf("v%s 缺少 %s，不能自动更新", rr.Ver, rr.Missing)
 	}
-	if auto && rr.Prerelease {
-		return errors.New("凌晨自动更新只安装正式版，测试版请在面板手动更新")
+	if rr.Prerelease && !u.betaOn() {
+		return errors.New("未开启接收测试版推送")
 	}
 	plan := u.space(&rr)
 	if plan.Mode == "none" {
@@ -1269,6 +1269,25 @@ func (u *Updater) RevertInfo(ctx context.Context) (map[string]any, error) {
 }
 
 func (u *Updater) Revert(ver string) error {
+	return u.revert(ver, false)
+}
+
+func (u *Updater) RevertGitHub(ver string) error {
+	return u.revert(ver, true)
+}
+
+func (u *Updater) RevertStableInfo(ctx context.Context) (map[string]any, error) {
+	r, err := u.pickFormal(ctx, func(string) bool { return true })
+	if err != nil {
+		if errors.Is(err, errNotFound) {
+			return nil, errors.New("GitHub 上还没有正式版可退回")
+		}
+		return nil, fmt.Errorf("查 GitHub 正式版失败：%s", updShortErr(err))
+	}
+	return map[string]any{"source": "github", "ver": r.Ver, "gz_size": r.GzSize, "stable": true}, nil
+}
+
+func (u *Updater) revert(ver string, forceGitHub bool) error {
 	u.mu.Lock()
 	if err := u.busyErr(); err != nil {
 		u.mu.Unlock()
@@ -1279,17 +1298,20 @@ func (u *Updater) Revert(ver string) error {
 	u.cancel = cancel
 	u.mu.Unlock()
 	go func() {
-		if err := u.runRevert(ctx, ver); err != nil {
+		if err := u.runRevert(ctx, ver, forceGitHub); err != nil {
 			u.fail(err)
 		}
 	}()
 	return nil
 }
 
-func (u *Updater) runRevert(ctx context.Context, ver string) error {
+func (u *Updater) runRevert(ctx context.Context, ver string, forceGitHub bool) error {
 	cur := fsize(u.binP())
 	need := int64(float64(cur)*updGzRatio) + updMemReserve
-	pc := u.prevCopy()
+	var pc *prevInfo
+	if !forceGitHub {
+		pc = u.prevCopy()
+	}
 	var prevBin, prevConf, prevSHA string
 	if pc != nil && pc.Ver == ver {
 		m := readKV(filepath.Join(pc.dir, "meta"))
@@ -1914,7 +1936,13 @@ func (p *Panel) routesM11() map[string]handler {
 			}
 			ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
 			defer cancel()
-			info, err := x.RevertInfo(ctx)
+			stable := getb(in, "stable")
+			var info map[string]any
+			if stable {
+				info, err = x.RevertStableInfo(ctx)
+			} else {
+				info, err = x.RevertInfo(ctx)
+			}
 			if err != nil {
 				return nil, err
 			}
@@ -1922,9 +1950,14 @@ func (p *Panel) routesM11() map[string]handler {
 				return info, nil
 			}
 			if v := gets(in, "ver"); v != info["ver"] {
-				return nil, errors.New("上一版信息变了，请重新打开")
+				return nil, errors.New("目标版本信息已变化，请重新打开")
 			}
-			if err := x.Revert(info["ver"].(string)); err != nil {
+			if stable {
+				err = x.RevertGitHub(info["ver"].(string))
+			} else {
+				err = x.Revert(info["ver"].(string))
+			}
+			if err != nil {
 				return nil, err
 			}
 			return x.Status(), nil

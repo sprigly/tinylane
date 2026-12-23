@@ -606,7 +606,7 @@ func (p *Panel) routes() map[string]handler {
 				return nil
 			})
 		},
-		// M10：设置 → 自动切换。只改 watchdog 里的几个键，不进生成的内核配置，所以不重启 / 不重载内核。
+		// M10：设置 → 故障切换与看门狗参数。只改 watchdog 里的键，不进生成的内核配置，不重启 / 不重载内核。
 		"POST /watchdog/auto": func(r *http.Request, in map[string]json.RawMessage) (any, error) {
 			var a autoIn
 			b, _ := json.Marshal(in)
@@ -617,12 +617,44 @@ func (p *Panel) routes() map[string]handler {
 			if err != nil {
 				return nil, err
 			}
-			err = d.applyEdit(applyOpts{metaOnly: true, desc: "自动切换设置已保存"}, func(m map[string]any) error {
+			extra := map[string]any{}
+			for _, spec := range []struct {
+				k      string
+				lo, hi int
+				label  string
+			}{
+				{"interval_s", 15, 600, "常规探测间隔"},
+				{"heavy_interval_s", 120, 7200, "吞吐探测间隔"},
+				{"fail", 1, 10, "连续失败次数"},
+				{"recover", 1, 10, "连续恢复次数"},
+				{"hold_minutes", 5, 1440, "手动锁定时长"},
+			} {
+				if _, ok := in[spec.k]; ok {
+					v := geti(in, spec.k)
+					if v < spec.lo || v > spec.hi {
+						return nil, fmt.Errorf("%s需在 %d–%d 之间", spec.label, spec.lo, spec.hi)
+					}
+					extra[spec.k] = v
+				}
+			}
+			if _, ok := in["url"]; ok {
+				u := strings.TrimSpace(gets(in, "url"))
+				if u != "" && !(strings.HasPrefix(u, "https://") || strings.HasPrefix(u, "http://")) {
+					return nil, fmt.Errorf("探测地址须以 http:// 或 https:// 开头")
+				}
+				if u != "" {
+					extra["url"] = u
+				}
+			}
+			err = d.applyEdit(applyOpts{metaOnly: true, desc: "故障切换设置已保存"}, func(m map[string]any) error {
 				wm, _ := m["watchdog"].(map[string]any)
 				if wm == nil {
 					wm = map[string]any{}
 				}
 				for k, v := range kv {
+					wm[k] = v
+				}
+				for k, v := range extra {
 					wm[k] = v
 				}
 				m["watchdog"] = wm
@@ -632,6 +664,41 @@ func (p *Panel) routes() map[string]handler {
 				d.wd.Kick()
 			}
 			return nil, err
+		},
+		"POST /dns/save": func(r *http.Request, in map[string]json.RawMessage) (any, error) {
+			var cn, foreign []string
+			json.Unmarshal(in["dns_cn"], &cn)
+			json.Unmarshal(in["dns_foreign"], &foreign)
+			clean := func(xs []string) []string {
+				var out []string
+				for _, x := range xs {
+					if s := strings.TrimSpace(x); s != "" {
+						out = append(out, s)
+					}
+				}
+				return out
+			}
+			cn, foreign = clean(cn), clean(foreign)
+			if len(cn) == 0 || len(foreign) == 0 {
+				return nil, fmt.Errorf("国内与国外上游 DNS 至少各填一项")
+			}
+			ll := strings.TrimSpace(gets(in, "log_level"))
+			if ll != "" && ll != "error" && ll != "warn" && ll != "info" {
+				return nil, fmt.Errorf("日志级别只能是 error / warn / info")
+			}
+			return nil, d.applyEdit(applyOpts{desc: "DNS 与日志设置已保存"}, func(m map[string]any) error {
+				dm, _ := m["dns"].(map[string]any)
+				if dm == nil {
+					dm = map[string]any{}
+				}
+				dm["cn"] = cn
+				dm["foreign"] = foreign
+				m["dns"] = dm
+				if ll != "" {
+					m["log_level"] = ll
+				}
+				return nil
+			})
 		},
 		"POST /optimize/measure": func(r *http.Request, in map[string]json.RawMessage) (any, error) {
 			return d.sqmMeasure()
@@ -1161,7 +1228,7 @@ func (p *Panel) state() map[string]any {
 		"optimize": map[string]any{"sqm": c.SQM, "kernel_cn_bypass": c.KernelCNBypass == nil || *c.KernelCNBypass, "block_quic": c.BlockQUIC, "direct_connect_timeout_s": c.DirectTimeoutS, "kernel_conn_log": kernLogOn(c), "kern": d.kern.stats(), "core_mem_limit_mb": coreMemLimitMB(c),
 			"cn4_count": len(loadCN4(c.RuleSets.Dir)), "sqm_available": fileExists(d.sqmScript)},
 		"notify": notifyView(c.Notify),
-		"basic":  map[string]any{"lan_iface": c.LAN.Iface, "tproxy_port": c.TProxyPort, "dns_cn": c.DNS.CN, "dns_foreign": c.DNS.Foreign, "mixed": c.MixedListen},
+		"basic":  map[string]any{"lan_iface": c.LAN.Iface, "tproxy_port": c.TProxyPort, "dns_cn": c.DNS.CN, "dns_foreign": c.DNS.Foreign, "mixed": c.MixedListen, "log_level": c.LogLevel},
 		"rss":    map[string]int64{"core": procRSS(d.corePid()), "daemon": procRSS(os.Getpid())},
 		"import": map[string]any{"exclude": c.importExclude(), "default_exclude": defaultImportExclude, "egress_probe": c.egressAuto()},
 	}

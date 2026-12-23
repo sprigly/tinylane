@@ -625,6 +625,23 @@ func (s *SubManager) Preview(idx int) (*SubDiff, error) {
 	if info.Has {
 		ic := info
 		diff.Info = &ic
+		// 即使节点无变化未点「应用」，也立即把最新流量/到期信息落盘（纯元数据不重载内核）
+		s.d.applyEdit(applyOpts{metaOnly: true}, func(m map[string]any) error {
+			var subs []Sub
+			b, _ := json.Marshal(m["subscriptions"])
+			json.Unmarshal(b, &subs)
+			for i := range subs {
+				if subs[i].Name == sub.Name {
+					subs[i].SubUp = info.Up
+					subs[i].SubDown = info.Down
+					subs[i].SubTotal = info.Total
+					subs[i].SubExpire = info.Expire
+					subs[i].SubNote = info.Note
+				}
+			}
+			m["subscriptions"] = subs
+			return nil
+		})
 	}
 	_ = merged
 	s.mu.Lock()

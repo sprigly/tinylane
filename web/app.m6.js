@@ -18,7 +18,7 @@ const RS_PRESETS=[
 function rsSheet(i){const st=S.st,r=i>=0?st.rule_sets[i]:{name:'',url:'',outbound:st.main_group,update:'weekly',format:''};
  const altGrp=(st.groups.find(g=>g.name!=st.main_group)||st.groups[0])?.name||st.main_group;
  sheet(`<h3>${i>=0?'编辑规则集':'添加规则集'}</h3>
-${i<0?`<div class="fld"><label>常用预设（一键填入远程链接，按需下载不内置）</label><div class="presets">${RS_PRESETS.map((p,pi)=>`<button class="chip" data-rsp="${pi}">${p.lbl}</button>`).join('')}</div><div class="mut sm2" id="rsp_tip"></div></div>`:''}
+${i<0?`<div class="fld"><label>常用预设 · 一键填入远程链接</label><div class="presets">${RS_PRESETS.map((p,pi)=>`<button class="chip" data-rsp="${pi}">${p.lbl}</button>`).join('')}</div><div class="mut sm2" id="rsp_tip"></div></div>`:''}
 <div class="fld"><label>名称</label><input id="rn" maxlength="40" value="${esc(r.name)}" placeholder="如：Netflix"></div>
 <div class="fld"><label>URL（.srs 二进制或 sing-box 源格式 .json，支持自建镜像）</label><input id="ru" inputmode="url" autocapitalize="off" spellcheck="false" value="${esc(r.url)}" placeholder="https://…/geosite-netflix.srs"></div>
 <div class="fld"><label>去向</label><select id="ro">${outOpts(r.outbound)}</select></div>
@@ -82,7 +82,7 @@ function guestCard(){const st=S.st,g=st.guest,w=st.guest_wifi||{},j=st.guest_job
  return `<div class="card"><h3>访客</h3><div class="list">
 <div class="set"><div>访客只允许直连<div class="mut sm2">访客设备不走代理，也不能被指定节点</div></div><div class="sw sm ${g.direct_only?'on':''}" data-gd></div></div>
 <div class="set"><div>访客 Wi‑Fi<div class="mut sm2">${w.enabled?`「${esc(w.ssid)}」· ${w.band=='2g'?'2.4 GHz':w.band=='5g'?'5 GHz':'2.4 + 5 GHz'} · ${esc(w.subnet)}${w.applied?' · '+esc(w.applied)+' 生效':''}`:'独立名称与密码，与家庭局域网及后台完全隔离'}${j.running?'<br><b>'+esc(j.msg)+'</b>':j.msg?'<br>'+esc(j.msg):''}</div></div><button class="btn" data-a="gwifi">${w.enabled?'设置':'开启'}</button></div>
-<div class="set"><div>新设备默认算访客<div class="mut sm2">开启时现有设备记为家人，之后新连入设备自动设为访客（注意 iPhone 私有地址轮换）</div></div><div class="sw sm ${g.new_device_default?'on':''}" data-a="gnew"></div></div>
+<div class="set"><div>新设备默认算访客<div class="mut sm2">开启后新连入设备自动设为访客，现有设备记为家人</div></div><div class="sw sm ${g.new_device_default?'on':''}" data-a="gnew"></div></div>
 <div class="set"><div>已标记访客<div class="mut sm2">在「设备」页通过「更多」切换访客 / 家人</div></div><span class="mut">${(g.macs||[]).length} 台</span></div></div></div>`}
 function gwifiSheet(){const w=S.st.guest_wifi||{},rnd=()=>{const a='abcdefghjkmnpqrstuvwxyz23456789';let s='';crypto.getRandomValues(new Uint32Array(10)).forEach(x=>s+=a[x%a.length]);return s};
  sheet(`<h3>访客 Wi‑Fi</h3>
