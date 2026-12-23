@@ -42,13 +42,14 @@ button{font:inherit;color:inherit;background:none;border:0;cursor:pointer}
 .plus{color:var(--ok)}.chg{color:var(--warn)}.cur{color:var(--ok)}
 
 /* ---- 应用壳层 & 顶部导航 ---- */
-.app{display:flex;min-height:100vh}
+.app{display:flex;min-height:100vh;min-height:100dvh}
 .side{display:none}
 main{flex:1;min-width:0;width:100%;padding:0 16px calc(92px + env(safe-area-inset-bottom))}
 header{position:sticky;top:0;z-index:6;display:flex;align-items:center;gap:8px;min-height:54px;margin:0 -16px;padding:calc(8px + env(safe-area-inset-top)) 16px 8px;background:var(--glass);-webkit-backdrop-filter:saturate(180%) blur(20px);backdrop-filter:saturate(180%) blur(20px);border-bottom:.5px solid transparent;transition:border-color .2s}
 header>*{flex:none}
 header.scrolled{border-bottom-color:var(--glassb)}
-.logo{display:flex;align-items:center;gap:8px;font-size:17px;font-weight:700;letter-spacing:-.35px;transition:opacity .2s}
+.logo{display:flex;align-items:center;gap:7px;font-size:17px;font-weight:700;letter-spacing:-.35px;transition:opacity .2s}
+.logo .lver{font-family:var(--mono);font-size:11px;font-weight:500;color:var(--mut);letter-spacing:0;align-self:baseline;white-space:nowrap}
 header.scrolled .logo,header.scrolled .pill,header.scrolled .spd{opacity:0;pointer-events:none}
 .logo i{width:24px;height:24px;display:inline-block;flex:none;background:url("__ICON24__") center/24px 24px no-repeat;background-image:-webkit-image-set(url("__ICON24__") 1x,url("__ICONL__") 2x);background-image:image-set(url("__ICON24__") 1x,url("__ICONL__") 2x)}
 .ntitle{position:absolute;left:50%;transform:translate(-50%,4px);font-size:16px;font-weight:600;letter-spacing:-.3px;opacity:0;transition:opacity .2s,transform .25s var(--spring);pointer-events:none;white-space:nowrap;max-width:46vw;overflow:hidden;text-overflow:ellipsis}
@@ -62,7 +63,7 @@ header .pill{display:none}
 #thm svg{width:16px;height:16px}
 header .sw{transform:scale(.82);transform-origin:right center}
 header .spd,header #thm,header .sw{flex-shrink:0}
-@media (max-width:389px){header .logo{font-size:0;gap:0}}
+@media (max-width:389px){header .logo{font-size:15.5px;gap:5px}header .logo .lver{font-size:10px}}
 
 /* ---- 标题、眉标与切页动效 ---- */
 .eyebrow{display:inline-flex;align-items:center;gap:6px;padding:4px 10px;border-radius:99px;background:var(--surf);border:1px solid var(--bd);font-size:11.5px;font-weight:500;color:var(--mut);margin:4px 0 6px;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -104,13 +105,16 @@ h3{font-size:15.5px;font-weight:600;letter-spacing:-.25px;margin:0 0 10px;displa
 .gmore-line::before,.gmore-line::after{content:"";flex:1;height:1px;background:var(--line);transition:background-color .18s}
 .gmore-line:hover{color:var(--acc)}
 .gmore-line:hover::before,.gmore-line:hover::after{background:color-mix(in srgb,var(--acc) 32%,var(--line))}
-.rule-acts{display:flex;align-items:center;gap:2px}
+.rule-acts{display:flex;align-items:center;gap:4px}
+.rule-acts .btn.ib{width:30px;height:30px;padding:0;display:grid;place-items:center}
+.rule-acts .btn.ib svg{width:15px;height:15px}
 /* 订阅流量配额条、规则集预设与诊断/解锁结果 */
 .qbar-w{margin-top:10px;padding-top:10px;border-top:.5px solid var(--line)}
 .qbar-h{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:12px;margin-bottom:6px}
 .qbar{height:6px;border-radius:99px;background:var(--surf);overflow:hidden}
 .qbar i{display:block;height:100%;border-radius:99px;background:var(--acc);transition:width .3s var(--spring)}
 .qbar i.warn{background:var(--warn)}.qbar i.bad{background:var(--bad)}
+.qbar i.unl{width:100%;background:linear-gradient(90deg,var(--ok),var(--acc));opacity:.72}
 .presets{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:12px}
 .presets .chip{font-size:12px;padding:5px 10px;min-height:30px}
 .nd-hd{display:flex;align-items:center;justify-content:space-between;gap:10px;margin:2px 0 12px}
@@ -153,14 +157,14 @@ h3{font-size:15.5px;font-weight:600;letter-spacing:-.25px;margin:0 0 10px;displa
 .cards-2{display:grid;grid-template-columns:minmax(0,1fr);gap:14px;margin-bottom:14px}
 .cards-2>.card{margin-bottom:0}
 
-/* ---- 下划线式 TabRow（Looma 风格，支持多分类横滑） ---- */
-.tabs-bar{display:flex;gap:18px;border-bottom:1px solid var(--line);margin:2px 0 16px;padding:0 2px;overflow-x:auto;scrollbar-width:none;-webkit-overflow-scrolling:touch}
+/* ---- 下划线式 TabRow（严禁纵向滚动，仅横向平滑滑动） ---- */
+.tabs-bar{display:flex;gap:18px;border-bottom:1px solid var(--line);margin:2px 0 16px;padding:0 2px;overflow-x:auto;overflow-y:hidden;touch-action:pan-x;overscroll-behavior-y:none;scrollbar-width:none}
 .tabs-bar::-webkit-scrollbar{display:none}
 .tabs-bar button{position:relative;display:inline-flex;align-items:center;gap:6px;padding:8px 2px 11px;font-size:14.5px;font-weight:500;color:var(--mut);white-space:nowrap;flex:none}
 .tabs-bar button .tcnt{font-family:var(--mono);font-size:11px;padding:1px 6px;border-radius:99px;background:var(--surf);color:var(--mut)}
 .tabs-bar button.on{color:var(--acc);font-weight:600}
 .tabs-bar button.on .tcnt{background:color-mix(in srgb,var(--acc) 12%,transparent);color:var(--acc)}
-.tabs-bar button.on::after{content:"";position:absolute;left:0;right:0;bottom:-1px;height:2.5px;border-radius:2px;background:var(--acc)}
+.tabs-bar button.on::after{content:"";position:absolute;left:0;right:0;bottom:0;height:2.5px;border-radius:2px;background:var(--acc)}
 
 /* ---- 行、列表、时间线与横幅 ---- */
 .row{display:flex;align-items:center;gap:10px;min-width:0}
@@ -358,7 +362,7 @@ input[type=file]{padding:8px 10px;font-size:13.5px}
 
 /* ---- 弹出面板（Sheet） & Toast ---- */
 .mask{position:fixed;inset:0;background:rgba(28,25,23,.44);z-index:20;display:flex;align-items:flex-end;justify-content:center;animation:f .22s var(--ease);overscroll-behavior:contain}
-.sheet{background:var(--bg);width:100%;max-width:560px;border-radius:20px 20px 0 0;padding:10px 16px calc(22px + env(safe-area-inset-bottom));max-height:86vh;overflow:auto;animation:u .38s var(--spring);box-shadow:0 -4px 28px rgba(0,0,0,.18);overscroll-behavior:contain}
+.sheet{background:var(--bg);width:100%;max-width:560px;border-radius:20px 20px 0 0;padding:10px 16px calc(34px + env(safe-area-inset-bottom));max-height:86vh;max-height:86dvh;overflow-y:auto;overflow-x:hidden;-webkit-overflow-scrolling:touch;animation:u .32s var(--spring);box-shadow:0 -4px 28px rgba(0,0,0,.18);overscroll-behavior:contain}
 [data-theme=dark] .sheet{background:#18181E;border-top:.5px solid var(--bd)}
 .sheet.tall{height:82vh}
 .sheet h3{font-size:18.5px;font-weight:700;letter-spacing:-.35px;margin:4px 0 12px}
@@ -372,7 +376,7 @@ button.opt{justify-content:flex-start;border-radius:0}
 #login{padding:8px 2px}
 .diff div{padding:7px 0;font-size:13px}
 @keyframes u{from{transform:translateY(100%)}}@keyframes f{from{opacity:0}}
-.toast{position:fixed;left:50%;bottom:calc(88px + env(safe-area-inset-bottom));transform:translateX(-50%);background:var(--elev);color:var(--tx);border:1px solid var(--bd);box-shadow:0 10px 30px rgba(0,0,0,.18);font-size:14px;font-weight:500;padding:10px 18px;border-radius:99px;z-index:30;max-width:90vw;text-align:center;animation:tst .35s var(--spring)}
+.toast{position:fixed;left:50%;bottom:calc(88px + env(safe-area-inset-bottom));transform:translateX(-50%);background:var(--elev);color:var(--tx);border:1px solid var(--bd);box-shadow:0 10px 30px rgba(0,0,0,.18);font-size:14px;font-weight:500;padding:10px 18px;border-radius:99px;z-index:30;max-width:90vw;text-align:center;pointer-events:none;animation:tst .35s var(--spring)}
 .toast.bad{background:var(--bad);color:#fff;border-color:transparent;border-radius:14px}
 @keyframes tst{from{transform:translate(-50%,14px) scale(.96);opacity:0}}
 

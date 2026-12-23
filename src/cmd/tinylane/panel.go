@@ -963,7 +963,12 @@ func (p *Panel) routes() map[string]handler {
 		},
 		"POST /sub/save": func(r *http.Request, in map[string]json.RawMessage) (any, error) {
 			idx := geti(in, "index")
-			s := Sub{Name: strings.TrimSpace(gets(in, "name")), URL: strings.TrimSpace(gets(in, "url")), Auto: gets(in, "auto")}
+			var qgb int64
+			json.Unmarshal(in["quota_gb"], &qgb)
+			if qgb < 0 {
+				qgb = 0
+			}
+			s := Sub{Name: strings.TrimSpace(gets(in, "name")), URL: strings.TrimSpace(gets(in, "url")), Auto: gets(in, "auto"), QuotaGB: qgb}
 			return nil, d.applyEdit(applyOpts{metaOnly: true, desc: "订阅「" + s.Name + "」已保存"}, func(m map[string]any) error {
 				var subs []Sub
 				b, _ := json.Marshal(m["subscriptions"])

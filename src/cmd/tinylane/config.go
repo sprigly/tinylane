@@ -197,6 +197,7 @@ type Sub struct {
 	SubTotal  int64  `json:"sub_total,omitempty"`  // 总流量配额字节
 	SubExpire int64  `json:"sub_expire,omitempty"` // 到期时间戳（秒，0=未知/无限）
 	SubNote   string `json:"sub_note,omitempty"`   // 无响应头时从信息条目提取的兜底流量提示
+	QuotaGB   int64  `json:"quota_gb,omitempty"`   // 可选：用户手填月流量上限 GB（当订阅未返回 total 时用于进度条）
 }
 
 type NotifyConf struct {
