@@ -420,6 +420,7 @@ func TestChainedDetourSocksAndDNSHostsGen(t *testing.T) {
 	c.DNS.Hosts = map[string]string{"nas.home": "192.168.1.50", "router.lan": "192.168.1.1"}
 	c.RuleSets.Dir = dir
 	c.DirectTimeoutS = 15
+	c.applyDefaults()
 	c.computeEff()
 	if err := c.validate(); err != nil {
 		t.Fatalf("valid chained detour + hosts config rejected: %v", err)

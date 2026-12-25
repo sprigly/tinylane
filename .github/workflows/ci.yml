@@ -98,6 +98,7 @@ jobs:
         run: |
           cd "$SB"
           # TestM7bOOMAdj 需要 CAP_SYS_RESOURCE 写入负值 oom_score_adj
+          set +e
           sudo env \
             "PATH=$PATH" \
             "HOME=$HOME" \
@@ -107,8 +108,16 @@ jobs:
             GOFLAGS=-mod=mod \
             CGO_ENABLED=0 \
             M6D_OUT="$RUNNER_TEMP" \
-            go test -v -count=1 -tags with_quic,with_clash_api,with_gvisor,with_utls ./cmd/tinylane
+            go test -v -count=1 -tags with_quic,with_clash_api,with_gvisor,with_utls ./cmd/tinylane 2>&1 | tee "$RUNNER_TEMP/gotest.log"
+          RC=${PIPESTATUS[0]}
+          set -e
           [ -f "$RUNNER_TEMP/m6d-stress.txt" ] && cat "$RUNNER_TEMP/m6d-stress.txt"
+          if [ "$RC" -ne 0 ]; then
+            grep -nE '--- FAIL:|FAIL\t|\.go:[0-9]+:' "$RUNNER_TEMP/gotest.log" | tail -n 25 | while IFS= read -r ln; do
+              echo "::error::${ln}"
+            done
+            exit "$RC"
+          fi
 
       - name: 上传内部测试安装包（Actions Artifact）
         uses: actions/upload-artifact@v4
