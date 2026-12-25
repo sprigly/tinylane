@@ -703,7 +703,7 @@ func (c *Config) validate() error {
 }
 
 // validateDetours：检查链式代理（outbound.detour）引用是否存在且不形成死循环（含经过策略组形成的循环）。
-func validateDetours(c *Config, names map[string]bool) error {
+func validateDetours(c *Config, names map[string]string) error {
 	nMap := map[string]Node{}
 	for _, n := range c.Nodes {
 		nMap[n.Name] = n
@@ -727,7 +727,7 @@ func validateDetours(c *Config, names map[string]bool) error {
 		if dt == "direct" || dt == "block" {
 			return fmt.Errorf("节点 %q 的前置链式代理不能是 %q", n.Name, dt)
 		}
-		if !names[dt] {
+		if _, ok := names[dt]; !ok {
 			return fmt.Errorf("节点 %q 的前置链式代理 %q 不存在", n.Name, dt)
 		}
 		vis := map[string]int{} // 1=visiting, 2=done
