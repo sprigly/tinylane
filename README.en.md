@@ -19,7 +19,7 @@ A **single-binary**, **minimal-RAM-first** transparent proxy and router manager 
 
 <br />
 
-<img src="docs/screenshots/preview-1.png" alt="TinyLane Overview, Nodes and Devices" width="860" />
+<img src="docs/screenshots/preview-1-en.png" alt="TinyLane Overview, Nodes and Devices" width="860" />
 
 </div>
 
@@ -37,7 +37,7 @@ A **single-binary**, **minimal-RAM-first** transparent proxy and router manager 
   - [4.3 Dual-Layer Watchdog, Fast Failover & Kill Switch](#43-dual-layer-watchdog-fast-failover--kill-switch)
   - [4.4 Custom Rules, Remote Rule Sets & Kernel-Level China Bypass](#44-custom-rules-remote-rule-sets--kernel-level-china-bypass)
   - [4.5 Three-State Device Presence, Per-Device Routing & Guest Control](#45-three-state-device-presence-per-device-routing--guest-control)
-  - [4.6 Live Connections, 24 h History & 48 h Interactive Charts](#46-live-connections-24-h-history--48-h-interactive-charts)
+  - [4.6 Live Connections, 24 h History, Ad-Block Logs & 48 h Charts](#46-live-connections-24-h-history-ad-block-logs--48-h-charts)
   - [4.7 Optional Enhancements: cake-autorate & Guest Wi-Fi](#47-optional-enhancements-cake-autorate--guest-wi-fi)
   - [4.8 Signed GitHub Release Updates with Auto-Rollback](#48-signed-github-release-updates-with-auto-rollback)
 - [5. Architecture, Storage Layout & Security Design](#5-architecture-storage-layout--security-design)
@@ -54,14 +54,14 @@ A **single-binary**, **minimal-RAM-first** transparent proxy and router manager 
 <table>
   <tr>
     <td align="center">
-      <img src="docs/screenshots/preview-1.png" alt="Overview, Nodes and Devices" width="840" /><br />
-      <sub><b>Overview (live throughput &amp; 48 h charts) · Nodes &amp; failover · Per-device presence &amp; traffic</b></sub>
+      <img src="docs/screenshots/preview-1-en.png" alt="Overview, Nodes and Devices" width="840" /><br />
+      <sub><b>Overview (live throughput &amp; 4-pill KPI bar) · Node search &amp; 11-service unlock · 3-state devices &amp; per-device ad-block</b></sub>
     </td>
   </tr>
   <tr>
     <td align="center">
-      <img src="docs/screenshots/preview-2.png" alt="Subscriptions, Rules and Settings" width="840" /><br />
-      <sub><b>Subscription diffs &amp; filtering · Drag-to-reorder rules · Direct-route optimization &amp; settings</b></sub>
+      <img src="docs/screenshots/preview-2-en.png" alt="Subscriptions, Settings and DNS Ad-Block Logs" width="840" /><br />
+      <sub><b>Live subscription quota &amp; calibration · Categorized settings &amp; rule editing · Per-device DNS ad-block logs</b></sub>
     </td>
   </tr>
 </table>
@@ -224,8 +224,8 @@ gzip -9 -n -k dist/tinylane-$V-linux-arm64
   - **All via group (incl. China)**: routes all traffic from the device through the selected group.
 - **Guest, block & kick**: mark MACs as guests (direct only), optionally mark new devices as guests automatically, block all traffic by MAC, or kick Wi‑Fi clients (once or ban 5 min / 1 h / 24 h) with safeguards against locking out your current admin device.
 
-### 4.6 Live Connections, 24 h History & 48 h Interactive Charts
-- **Live flows, instant disconnect & 24 h history**: filter per device or globally, search by domain/app/node, close individual, per-device, or all active flows in one tap, pause scrolling, or switch to an auto-grouped app view; firewall-bypassed domestic flows are labeled "Kernel direct" with DNS-resolved hostnames.
+### 4.6 Live Connections, 24 h History, Ad-Block Logs & 48 h Charts
+- **5-tab log center & instant disconnect**: organizes telemetry into `Devices · Conns · 24h · Blocked · Events` with a top-right Domain Route Diagnostics entry; supports per-device/global filtering, search, pause, single/per-device/close-all flow disconnects, auto-grouped app view, and per-device DNS ad-block logs with one-tap false-positive allow; firewall-bypassed domestic flows are labeled "Kernel direct" with DNS-resolved hostnames.
 - **Interactive overview charts**: real-time traffic chart plus a **48-hour core memory & node latency chart** (Go heap line, backup latency dashed line, failover markers, failure ticks); touch-and-hold or hover to inspect any minute without interfering with page scrolling.
 
 ### 4.7 Optional Enhancements: cake-autorate & Guest Wi-Fi
@@ -285,7 +285,7 @@ TinyLane strictly separates persistent config from volatile telemetry to protect
 ├── history.log / history.log.1       # 24 h connection history (rotating ~2 MB cap)
 ├── events.log                        # Latest 300 system & failover events (128 KB cap)
 ├── acct.json                         # Today's per-device traffic totals
-├── rdns.sock                         # Kernel DNS reverse-lookup Unix socket
+├── rdns.sock                         # Kernel DNS reverse-lookup, ad-block & outbound traffic Unix socket
 └── cache.db                          # sing-box manual selector cache
 ```
 
