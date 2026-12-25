@@ -6,7 +6,7 @@
 
 **Whole-home transparent proxy for small routers — one binary, install and go.**
 
-A **single-binary**, **minimal-RAM-first** transparent proxy and router manager built for **128–256 MB OpenWrt routers** — bundling a trimmed sing-box core, supervisor daemon, failover watchdog, and an ~81 KB bilingual (EN/ZH) mobile web panel in one executable.
+A **single-binary**, **minimal-RAM-first** transparent proxy and router manager built for **128–256 MB OpenWrt routers** — bundling a trimmed sing-box core, supervisor daemon, failover watchdog, and an ~90 KB bilingual (EN/ZH) mobile web panel in one executable.
 
 [![OpenWrt 25.12](https://img.shields.io/badge/OpenWrt-25.12-00B5E2?logo=openwrt&logoColor=white)](https://github.com/sprigly/tinylane/releases)
 [![sing-box 1.14.4](https://img.shields.io/badge/sing--box-1.14.4-F05138)](src/include/registry.go)
@@ -88,7 +88,7 @@ Running whole-home transparent proxying on a 128–256 MB OpenWrt router almost 
 1. **Engineered for Minimal Memory**
    - Daily-driven by the author on a **Xiaomi AX3000T (OpenWrt 25.12, 256 MB RAM)** with observed resident memory around **~35 MB for the core and 20–28 MB for the daemon/panel, leaving 77–93 MB free** (single-router observations; see [Known Limitations](#7-faq--known-limitations)).
    - One executable spawns **two isolated processes** (`tinylane daemon` supervises `tinylane run`), so a core panic never takes down the panel. `oom_score_adj` (`-800` core / `-500` daemon) protects networking first, and speed tests are refused when free RAM drops below 40 MB.
-   - The embedded web panel compresses to **~81 KB** (icons inlined, native **English / 中文** switcher, zero external CDN, zero extra router RAM). Live connections, DNS ad-block logs, 24 h history, device stats, and 48 h charts live strictly in RAM (tmpfs / bounded ring buffers) with **zero flash wear**.
+   - The embedded web panel compresses to **~90 KB** (icons inlined, native **English / 中文** switcher, zero external CDN, zero extra router RAM). Live connections, DNS ad-block logs, 24 h history, device stats, and 48 h charts live strictly in RAM (tmpfs / bounded ring buffers) with **zero flash wear**.
 2. **Kernel-Level China Bypass with Full Visibility**
    - In rule mode, `geoip-cn.srs` is extracted into an nftables `@cn4` interval set so domestic traffic forwards directly in the Linux kernel without touching TProxy or sing-box (while exempting global-proxy devices and proxied IP rules).
    - The daemon combines the DNS tap reverse table with `/proc/net/nf_conntrack` to label bypassed domestic connections with hostnames inside live logs, 24 h history, and per-device views.
@@ -183,7 +183,7 @@ SB=/tmp/sing-box OUT=out/tinylane-linux-arm64 GOARCH=arm64 sh build.sh
 TL_BUILTIN_BYPASS=203.0.113.10/32,10.0.0.0/24 SB=/tmp/sing-box GOARCH=arm64 sh build.sh
 
 # 4. Verify byte-identical reproducible build against release-sigs/v<ver>/
-V=0.5.0; mkdir -p dist
+V=0.6.0; mkdir -p dist
 TL_RELEASE=1 SB=/tmp/sing-box OUT=dist/tinylane-$V-linux-arm64 GOARCH=arm64 sh build.sh
 gzip -9 -n -k dist/tinylane-$V-linux-arm64
 (cd dist && sha256sum tinylane-* | diff - ../release-sigs/v$V/SHA256SUMS-arm64.txt && echo identical)
@@ -200,9 +200,9 @@ gzip -9 -n -k dist/tinylane-$V-linux-arm64
 - **Master switch**: turning off "Enable proxy" withdraws transparent proxying and DNS takeover immediately while keeping the router and panel online.
 
 ### 4.2 Subscriptions, Protocols, Auto Exit Detection & Dynamic Groups
-- **Formats & protocols**: Clash / mihomo YAML, sing-box JSON, Base64 and plain share links; supports **Hysteria2 (with auto MTU fix), VLESS (Reality / WS / gRPC / HTTPUpgrade), VMess, Trojan, Shadowsocks (obfs / v2ray-plugin), TUIC, and AnyTLS**.
-- **Safe preview, real-time quota & filtering**: daily or weekly auto-updates, diff preview before applying, automatic keyword filtering for fake traffic/expiry entries, `Subscription-Userinfo` progress bars with real-time per-subscription local byte accumulation and automatic airport calibration, permanent preservation of manual nodes, and Clash SHA256 fingerprint pinning converted into sing-box public-key pins.
-- **Auto exit detection, 11-service unlock check & filtering**: sequentially probes each new or modified node once for actual exit IP, country/region, and ASN/org; supports on-demand 11-service AI & streaming unlock checks (ChatGPT, Claude, Gemini, Google Search, Netflix, Disney+, YouTube, TikTok, Spotify, Bilibili, Bahamut), live search, Hide-failed filter, and Priority / Latency sorting.
+- **Formats, protocols & chained landing (0.6.0+)**: Clash / mihomo YAML (incl. `dialer-proxy`), sing-box JSON, Base64/plain share links, and a SOCKS5/HTTP landing form (with 1-paste `IP:port:user:pass` parser); supports **Hysteria2 (with auto MTU fix), VLESS (Reality / WS / gRPC / HTTPUpgrade), VMess, Trojan, Shadowsocks (obfs / v2ray-plugin), TUIC, AnyTLS, SOCKS5, and HTTP(S)**; supports per-node chained proxy (`detour` with cycle detection and remote DNS preservation) plus on-demand standard share link export (zero secrets exposed in `/state`).
+- **Safe preview, real-time quota & filtering**: daily or weekly auto-updates, diff preview before applying, automatic keyword filtering for fake traffic/expiry entries, `Subscription-Userinfo` progress bars with real-time per-subscription local byte accumulation and automatic airport calibration, permanent preservation of manual nodes & detour settings, and Clash SHA256 fingerprint pinning converted into sing-box public-key pins.
+- **Auto exit detection, 11-service unlock check & filtering**: sequentially probes each new or modified node once for actual exit IP, country/region, and ASN/org; supports on-demand 11-service AI & streaming unlock checks (ChatGPT, Claude, Gemini, Google Search, Netflix, Disney+, YouTube, TikTok, Spotify, Bilibili, Bahamut), live search, Hide-failed filter, quick "+ Add" node entry, Priority / Latency view toggle, and 1-tap "Apply Latency Order".
 - **Dynamic groups**: **hand-picked members (drag priority order) + auto-include name filter − exclude filter**, recomputed automatically when subscriptions change.
 
 ### 4.3 Dual-Layer Watchdog, Fast Failover & Kill Switch
@@ -212,9 +212,9 @@ gzip -9 -n -k dist/tinylane-$V-linux-arm64
 
 ### 4.4 Custom Rules, Remote Rule Sets & Kernel-Level China Bypass
 - **Custom rules**: match full domain, suffix, keyword, regex, IP CIDR, port, or source IP; route to any group, node, direct, or block; drag to reorder; `Pinned` rules stay active in global proxy modes.
-- **Remote rule sets, 21 curated presets & per-device DNS ad-block logs**: auto-updated `geosite-cn.srs` / `geoip-cn.srs` (with `MetaCubeX` fallback mirror) plus third-party `.srs` or `.json` sets with 21 categorized active presets (AWAvenue Lite, adblockfilters Lite/Full, AdRules, All AI, OpenAI, Claude, Gemini, GitHub, YouTube, Netflix, Disney+, TikTok, Spotify, Bilibili, Telegram, X, Google, Apple/Microsoft/CN Game CDN Direct); `block` rule sets emit DNS-layer `NXDOMAIN` rejection and track per-device blocked counts & domain logs (~16 KB fixed RAM, private LAN ECS stripped before upstream DNS, one-tap allow for false positives).
-- **Route diagnostics, quick rules & import**: test any domain (optionally per LAN device) to inspect local DNS, matched rule, and final outbound; tap `⋯` in connection logs to add a rule instantly; import Clash rule lines, plain domain lists, or full configs with preview.
-- **Kernel-level China bypass & QUIC block**: domestic IPs bypass sing-box at nftables in rule mode, while global-proxy devices and custom proxied IP CIDRs are automatically excluded from bypass; includes a 1-tap Block QUIC (UDP 443) toggle to mitigate streaming stalls.
+- **Remote rule sets, online preset catalog, real progress bar & per-device DNS ad-block logs**: editable online mirrors and update schedule for `geosite-cn.srs` / `geoip-cn.srs`; on-demand online preset catalog ([`presets/rulesets.json`](presets/rulesets.json), 22 curated presets across 4 categories, zero resident RAM); `↑↓` priority reorder, 1-tap enable/disable switches, and smooth background download progress bars; `block` rule sets emit DNS-layer `NXDOMAIN` rejection and track per-device blocked counts & domain logs (~16 KB fixed RAM, private LAN ECS stripped before upstream DNS, one-tap allow for false positives).
+- **Route diagnostics (real `.srs`/`.json` matching), quick rules & import**: test any domain (optionally per LAN device) to inspect local DNS, real rule-set match order, and final outbound; tap `⋯` in connection logs to add a rule instantly; import Clash rule lines, plain domain lists, or full configs with preview.
+- **DNS optimistic cache, static Hosts, kernel China bypass & QUIC block**: Settings → Network → DNS exposes `optimistic` DNS caching (on by default), `cache_capacity` (default 2048), and custom static Hosts; domestic IPs bypass sing-box at nftables in rule mode, plus a 1-tap Block QUIC (UDP 443) toggle.
 
 ### 4.5 Three-State Device Presence, Per-Device Routing & Guest Control
 - **Auto-discovery & 3-state presence**: fuses `hostapd`, `ip neigh`, DHCP leases, and outbound traffic to report **online / sleeping / offline**, cleans orphaned sockets from devices offline >2 minutes, and displays device type, Wi‑Fi band/signal, and today's total traffic (direct included).
@@ -225,7 +225,7 @@ gzip -9 -n -k dist/tinylane-$V-linux-arm64
 - **Guest, block & kick**: mark MACs as guests (direct only), optionally mark new devices as guests automatically, block all traffic by MAC, or kick Wi‑Fi clients (once or ban 5 min / 1 h / 24 h) with safeguards against locking out your current admin device.
 
 ### 4.6 Live Connections, 24 h History, Ad-Block Logs & 48 h Charts
-- **5-tab log center & instant disconnect**: organizes telemetry into `Devices · Conns · 24h · Blocked · Events` with a top-right Domain Route Diagnostics entry; supports per-device/global filtering, search, pause, single/per-device/close-all flow disconnects, auto-grouped app view, and per-device DNS ad-block logs with one-tap false-positive allow; firewall-bypassed domestic flows are labeled "Kernel direct" with DNS-resolved hostnames.
+- **5-tab log center, 1-tap 5-point health check & instant disconnect**: organizes telemetry into `Devices · Conns · 24h · Blocked · Events` with top-right **Health Check** (5 concurrent checks: CN direct, proxy, local DNS, egress IP, router RAM/core) and **Diagnose** buttons; supports per-device/global filtering, search, pause, single/per-device/close-all flow disconnects, auto-grouped app view, and per-device DNS ad-block logs with one-tap false-positive allow; firewall-bypassed domestic flows are labeled "Kernel direct" with DNS-resolved hostnames.
 - **Interactive overview charts**: real-time traffic chart plus a **48-hour core memory & node latency chart** (Go heap line, backup latency dashed line, failover markers, failure ticks); touch-and-hold or hover to inspect any minute without interfering with page scrolling.
 
 ### 4.7 Optional Enhancements: cake-autorate & Guest Wi-Fi
@@ -234,7 +234,7 @@ gzip -9 -n -k dist/tinylane-$V-linux-arm64
 - **Zero-SDK Webhook alerts**: auto-adapts to Bark, Feishu, WeCom, DingTalk, Telegram, ntfy, or generic JSON for error, subscription-failure, and auto-update alerts with 30 s deduplication and hourly rate limiting.
 
 ### 4.8 Signed GitHub Release Updates with Auto-Rollback
-- **Configurable checks & beta channel**: customizable check interval (default hourly; 1 / 6 / 12 / 24 h with GitHub `ETag` conditional caching costing 0 API quota on `304`), optional signed pre-release Beta channel (dual-key isolated), and release-note popups offering Update now, 4:00 AM schedule, Later, or Skip version.
+- **Configurable checks & SemVer release channels**: customizable check interval (default hourly; 1 / 6 / 12 / 24 h with GitHub `ETag` conditional caching costing 0 API quota on `304`), following [`docs/RELEASING.md`](docs/RELEASING.md) (strict dual-key isolation between stable releases and rolling `Prerelease-Alpha` with atomic versioned checksums/signatures), and release-note popups offering Update now, 4:00 AM schedule, Later, or Skip version.
 - **End-to-end safe swap**: checks flash & RAM budgets (free RAM ≥ package + 40 MB) → verifies `SHA256SUMS-arm64.txt.sig` with the embedded Ed25519 public key → verifies unpacked SHA256 & ELF architecture → backs up old binary & config (prefers flash, falls back to RAM and skips auto-update if flash is tight) → swaps via a detached helper while preserving panel sessions → runs a 3-minute, 5-point self-check (core, panel, domestic, proxied, `wg0`) → auto-rolls back on failure or deadman timeout; manual "Revert to previous version" is also available anytime.
 
 ---
@@ -257,7 +257,7 @@ flowchart TD
     DIRECT -.->|"/proc/net/nf_conntrack 5 s scan"| DAEMON
     ACCT -.->|"per-device daily traffic"| DAEMON
 
-    DAEMON --> PANEL["Mobile Web Panel (~81 KB EN/ZH embedded · LAN IP:9999 · LuCI SSO)"]
+    DAEMON --> PANEL["Mobile Web Panel (~90 KB EN/ZH embedded · LAN IP:9999 · LuCI SSO)"]
     DAEMON --> WD["Watchdog (latency + speed + 15 s fast retest + uplink check)"]
     DAEMON --> OTA["Signed OTA Updater (Ed25519 + detached helper + 3-min rollback)"]
 ```
@@ -267,7 +267,7 @@ flowchart TD
 TinyLane strictly separates persistent config from volatile telemetry to protect small router flash:
 
 ```text
-/usr/bin/tinylane                     # Single executable (core + daemon + embedded ~81 KB EN/ZH panel)
+/usr/bin/tinylane                     # Single executable (core + daemon + embedded ~90 KB EN/ZH panel)
 /etc/tinylane/                        # [Flash] Low-frequency persistent state only
 ├── tinylane.json                     # Main configuration
 ├── egress.json                       # Cached node exit regions (invalidated by outbound fingerprint)
