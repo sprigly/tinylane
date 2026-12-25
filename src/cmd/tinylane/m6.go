@@ -240,7 +240,14 @@ func parsePresetCatalog(data []byte) (RSPresetCatalog, error) {
 // fetchOnlinePresets：按需从 GitHub / jsDelivr 拉取最新规则集预设清单（上限 64 KB，不常驻路由器内存）。
 func (m *RuleSetManager) fetchOnlinePresets(urls []string) (RSPresetCatalog, string, error) {
 	if len(urls) == 0 {
-		urls = defaultPresetCatalogURLs
+		urls = append([]string{}, defaultPresetCatalogURLs...)
+		if strings.Contains(tlVersion, "-") {
+			// 仅预发布测试版在 main 尚未合入 presets/rulesets.json 时回落拉取 develop，正式版只认 main
+			urls = append(urls,
+				"https://raw.githubusercontent.com/sprigly/tinylane/develop/presets/rulesets.json",
+				"https://testingcf.jsdelivr.net/gh/sprigly/tinylane@develop/presets/rulesets.json",
+			)
+		}
 	}
 	c := m.d.conf()
 	ctx := m.d.baseCtx()
