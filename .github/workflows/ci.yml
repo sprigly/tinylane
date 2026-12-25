@@ -195,21 +195,46 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: 同步正式版 Release 说明（按 CHANGELOG.md 更新，不改动安装包）
+      - name: 同步正式版 Release 说明、统一标题并清理已过期的预发布版
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           python3 - <<'PY'
           import json, os, re, subprocess, tempfile
 
+          rels = json.loads(subprocess.check_output(["gh", "api", "repos/{owner}/{repo}/releases?per_page=100"]).decode())
+          formal_tags = {r["tag_name"] for r in rels if not r.get("prerelease") and not r.get("draft")}
+
+          # 1. 清理已被正式版替代的预发布 Release 及其 tag（如 v0.5.0 已正式发布后清理 v0.5.0-rc*）
+          for r in rels:
+              if not r.get("prerelease"):
+                  continue
+              t = r["tag_name"]
+              base = t.split("-", 1)[0]
+              if base in formal_tags:
+                  subprocess.check_call(["gh", "release", "delete", t, "--yes", "--cleanup-tag"])
+                  print(f"deleted superseded prerelease {t}")
+
+          # 2. 统一缺少 TinyLane 前缀的正式版标题（如 v0.4.6 -> TinyLane 0.4.6）
+          for r in rels:
+              if r.get("prerelease") or r.get("draft"):
+                  continue
+              t = r["tag_name"]
+              nm = (r.get("name") or "").strip()
+              v = t.lstrip("v")
+              if re.match(r'^v?\d+\.\d+\.\d+$', t) and (not nm or nm == t or nm == v):
+                  new_title = f"TinyLane {v}"
+                  subprocess.check_call(["gh", "release", "edit", t, "--title", new_title])
+                  print(f"renamed release {t}: {nm!r} -> {new_title!r}")
+
+          # 3. 按 CHANGELOG.md 同步当前正式版说明（不改动安装包）
           ver = re.search(r'^const tlVersion = "([^"]+)"$', open("src/cmd/tinylane/main.go").read(), re.M).group(1)
           if "-" in ver:
               print(f"skip prerelease {ver}")
               raise SystemExit(0)
           tag = "v" + ver
-          try:
-              rel = json.loads(subprocess.check_output(["gh", "api", f"repos/{{owner}}/{{repo}}/releases/tags/{tag}"]).decode())
-          except subprocess.CalledProcessError:
+          rel = next((r for r in rels if r["tag_name"] == tag), None)
+          if not rel:
               print(f"release {tag} not created yet, skip")
               raise SystemExit(0)
           changelog = open("CHANGELOG.md", encoding="utf-8").read()
@@ -218,7 +243,7 @@ jobs:
               raise SystemExit(0)
           want = m.group(1).strip()
           if not want or (rel.get("body") or "").strip() == want:
-              print(f"skip {tag} (already synced)")
+              print(f"skip {tag} notes (already synced)")
               raise SystemExit(0)
           with tempfile.NamedTemporaryFile("w", encoding="utf-8", delete=False) as tf:
               tf.write(want + "\n")
