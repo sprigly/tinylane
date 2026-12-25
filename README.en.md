@@ -55,13 +55,19 @@ A **single-binary**, **minimal-RAM-first** transparent proxy and router manager 
   <tr>
     <td align="center">
       <img src="docs/screenshots/preview-1-en.png" alt="Overview, Nodes and Devices" width="840" /><br />
-      <sub><b>Overview (live throughput &amp; 4-pill KPI bar) · Node search &amp; 11-service unlock · 3-state devices &amp; per-device ad-block</b></sub>
+      <sub><b>Overview (live throughput &amp; 4-pill KPI bar) · Nodes with chained proxy &amp; latency reorder · 3-state devices &amp; per-device ad-block</b></sub>
     </td>
   </tr>
   <tr>
     <td align="center">
-      <img src="docs/screenshots/preview-2-en.png" alt="Subscriptions, Settings and DNS Ad-Block Logs" width="840" /><br />
-      <sub><b>Live subscription quota &amp; calibration · Categorized settings &amp; rule editing · Per-device DNS ad-block logs</b></sub>
+      <img src="docs/screenshots/preview-2-en.png" alt="Subscriptions, Rule Sets and DNS Ad-Block Logs" width="840" /><br />
+      <sub><b>Live subscription quota &amp; calibration · Rule-set ↑↓ priority, toggle &amp; online mirrors · Per-device DNS ad-block logs</b></sub>
+    </td>
+  </tr>
+  <tr>
+    <td align="center">
+      <img src="docs/screenshots/preview-3-en.png" alt="SOCKS5 Chained Landing, DNS Hosts and 5-Point Health Check" width="840" /><br />
+      <sub><b>SOCKS5 / HTTP chained landing &amp; quick parser · Optimistic DNS cache &amp; static Hosts · 1-tap 5-point network health check</b></sub>
     </td>
   </tr>
 </table>
@@ -363,11 +369,13 @@ tinylane/
 │   ├── include/              # Trimmed protocol registry (keeps binary & RAM lean)
 │   └── patch/                # Read-only sing-box DNS answer & ad-block tap patch
 ├── web/                      # Mobile web panel source, bundled & gzipped via assemble.py
+├── presets/                  # Online rule-set presets catalog (rulesets.json, fetched on demand with zero router RAM)
+├── docs/                     # Release standard (RELEASING.md), logo & bilingual UI screenshots
 ├── files/                    # OpenWrt scripts (init / nft / SQM / guest Wi‑Fi / safe-apply / LuCI)
 ├── release-sigs/             # Offline-signed SHA256SUMS & Ed25519 signatures per release
 ├── test/                     # API integration & UI screenshot tests
 ├── build.sh                  # Reproducible build script
-└── .github/workflows/        # CI unit tests (ci.yml) & pre-signed release workflow (release.yml)
+└── .github/workflows/        # CI tests, rolling Prerelease-Alpha & offline-signed release workflows (ci.yml / release.yml)
 ```
 
 ### Credits & License

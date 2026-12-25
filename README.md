@@ -55,13 +55,19 @@
   <tr>
     <td align="center">
       <img src="docs/screenshots/preview-1.png" alt="概览、节点与设备管理" width="840" /><br />
-      <sub><b>概览（实时流量与 4 项指标胶囊） · 节点搜索与 11 项解锁 · 设备三态与按设备广告拦截</b></sub>
+      <sub><b>概览（实时流量与 4 项指标胶囊） · 节点搜索、链式标记与按延迟重排 · 设备三态与按设备广告拦截</b></sub>
     </td>
   </tr>
   <tr>
     <td align="center">
-      <img src="docs/screenshots/preview-2.png" alt="订阅、规则与日志拦截管理" width="840" /><br />
-      <sub><b>订阅实时流量与后台校准 · 设置五分区与规则编辑 · 按设备 DNS 广告拦截日志</b></sub>
+      <img src="docs/screenshots/preview-2.png" alt="订阅、规则集与日志拦截管理" width="840" /><br />
+      <sub><b>订阅实时流量与后台校准 · 规则集 ↑↓ 调序、开关与在线源 · 按设备 DNS 广告拦截日志</b></sub>
+    </td>
+  </tr>
+  <tr>
+    <td align="center">
+      <img src="docs/screenshots/preview-3.png" alt="SOCKS5 链式落地、DNS Hosts 与一键网络体检" width="840" /><br />
+      <sub><b>SOCKS5 / HTTP 链式落地与快捷拆分 · DNS 乐观缓存与自定义 Hosts · 一键 5 项并发网络体检</b></sub>
     </td>
   </tr>
 </table>
@@ -363,11 +369,13 @@ tinylane/
 │   ├── include/              # 精简协议注册表（减小二进制体积与常驻内存）
 │   └── patch/                # 对 sing-box 的只读 DNS 应答与拦截日志旁路补丁
 ├── web/                      # 移动端面板源码，assemble.py 拼装后经 gzip 内嵌
+├── presets/                  # 在线规则集预设清单（rulesets.json，面板按需拉取、零路由器常驻内存）
+├── docs/                     # 发行规范（RELEASING.md）、图标与双语界面预览截图
 ├── files/                    # 路由器配套文件（init / nft / SQM / 访客 Wi‑Fi / safe-apply / LuCI）
 ├── release-sigs/             # 各正式版离线预签名的 SHA256SUMS 与 Ed25519 签名
 ├── test/                     # 集成测试与界面截图脚本
 ├── build.sh                  # 可复现构建脚本
-└── .github/workflows/        # CI 单元测试（ci.yml）与预签名发布校验（release.yml）
+└── .github/workflows/        # CI 单元测试、滚动 Prerelease-Alpha 与正式版离线签名发布（ci.yml / release.yml）
 ```
 
 ### 致谢与许可
