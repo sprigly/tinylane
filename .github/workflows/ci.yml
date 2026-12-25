@@ -190,6 +190,46 @@ jobs:
             gh release create "$TAG" "$RUNNER_TEMP"/beta-dist/* --target beta --prerelease --title "TinyLane ${VER} (Beta)" --notes-file "$RUNNER_TEMP/notes.md"
           fi
 
+  sync-release-notes:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: 同步正式版 Release 说明（按 CHANGELOG.md 更新，不改动安装包）
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 - <<'PY'
+          import json, os, re, subprocess, tempfile
+
+          ver = re.search(r'^const tlVersion = "([^"]+)"$', open("src/cmd/tinylane/main.go").read(), re.M).group(1)
+          if "-" in ver:
+              print(f"skip prerelease {ver}")
+              raise SystemExit(0)
+          tag = "v" + ver
+          try:
+              rel = json.loads(subprocess.check_output(["gh", "api", f"repos/{{owner}}/{{repo}}/releases/tags/{tag}"]).decode())
+          except subprocess.CalledProcessError:
+              print(f"release {tag} not created yet, skip")
+              raise SystemExit(0)
+          changelog = open("CHANGELOG.md", encoding="utf-8").read()
+          m = re.search(rf'^##\s+v?{re.escape(ver)}(?:\s|$|（)[^\n]*\n(.*?)(?=\n##\s|\Z)', changelog, re.M | re.S)
+          if not m:
+              raise SystemExit(0)
+          want = m.group(1).strip()
+          if not want or (rel.get("body") or "").strip() == want:
+              print(f"skip {tag} (already synced)")
+              raise SystemExit(0)
+          with tempfile.NamedTemporaryFile("w", encoding="utf-8", delete=False) as tf:
+              tf.write(want + "\n")
+              p = tf.name
+          try:
+              subprocess.check_call(["gh", "release", "edit", tag, "--notes-file", p])
+              print(f"updated {tag} release notes ({len(want)} chars)")
+          finally:
+              os.remove(p)
+          PY
+
   sync-beta-notes:
     if: github.event_name == 'push' && github.ref == 'refs/heads/beta'
     runs-on: ubuntu-latest
