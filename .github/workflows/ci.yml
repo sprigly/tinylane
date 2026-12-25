@@ -1,13 +1,15 @@
 name: ci
 
-# 每次 push / pull_request / 手动触发时自动运行：
-#   1. 前端 JS 语法检查与面板打包体积校验
-#   2. 同步进 sing-box v1.14.4 源码树，完整交叉编译 linux/arm64（验证精简注册表、补丁与构建脚本）
-#   3. 运行全套 Go 单元测试（含 oom_score_adj、10000 行 conntrack 内存压测、M11 自更新回滚脚本测试）
+# TinyLane 标准化构建与发行流水线（详见 docs/RELEASING.md）：
+#   1. 每次 push / PR / 手动触发：前端校验 + linux/arm64 构建 + 全套 Go 单元测试 + 上传 Actions Artifact（含构建编号与 commit）
+#   2. develop 分支（-alpha.*）：自动以测试版私钥签名并滚动更新固定入口「Prerelease-Alpha」（仅保留最新构建，不堆叠 Release）
+#   3. 独立预发布 Tag（vX.Y.Z-beta.N / vX.Y.Z-rc.N）：保留完整历史，不覆盖已发布版本，自动校验签名并创建独立 Pre-release
+#   4. main 分支正式版（vX.Y.Z）：仅认离线主私钥签名（release-sigs/vX.Y.Z/）与可复现 SHA256，绝不使用测试密钥，创建正式 Latest Release
 
 on:
   push:
-    branches: [main, beta]
+    branches: [main, develop, 'feature/**']
+    tags: ['v*.*.*-beta*', 'v*.*.*-rc*']
   pull_request:
   workflow_dispatch:
 
@@ -15,11 +17,48 @@ permissions:
   contents: write
   checks: write
 
+# 按分支/Tag 串行排队，防止连续推送时旧构建晚于新构建完成而覆盖新包；正式版与 Tag 绝不中途取消
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
   test-and-build:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: 解析目标版本号与构建元信息
+        run: |
+          BASE_VER=$(sed -nE 's/^(const|var) tlVersion = "([^"]+)"$/\2/p' src/cmd/tinylane/main.go)
+          [ -n "$BASE_VER" ] || { echo "::error::无法从 src/cmd/tinylane/main.go 解析 tlVersion"; exit 1; }
+          SHORT_SHA="${GITHUB_SHA::7}"
+          BUILD_VER="$BASE_VER"
+          TL_VERSION=""
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            TAG_VER="${GITHUB_REF_NAME#v}"
+            if [ "$TAG_VER" != "$BASE_VER" ]; then
+              echo "::error::Tag ${GITHUB_REF_NAME} 与 main.go 中的 tlVersion=${BASE_VER} 不一致，中止构建"
+              exit 1
+            fi
+          elif [[ "$GITHUB_REF" != "refs/heads/main" ]]; then
+            # develop / feature / PR：若基础版本是 X.Y.Z-alpha.0 或 X.Y.Z-alpha，自动绑定单调递增构建号 X.Y.Z-alpha.<run_number>
+            case "$BASE_VER" in
+              *-alpha.0|*-alpha)
+                BUILD_VER="${BASE_VER%%-alpha*}-alpha.${GITHUB_RUN_NUMBER}"
+                TL_VERSION="$BUILD_VER"
+                ;;
+            esac
+          fi
+          {
+            echo "BASE_VER=$BASE_VER"
+            echo "BUILD_VER=$BUILD_VER"
+            echo "TL_VERSION=$TL_VERSION"
+            echo "SHORT_SHA=$SHORT_SHA"
+          } >> "$GITHUB_ENV"
+          echo "BASE_VER=$BASE_VER BUILD_VER=$BUILD_VER TL_VERSION=${TL_VERSION:-<reproducible>} SHA=$SHORT_SHA RUN=#$GITHUB_RUN_NUMBER"
 
       - name: 前端语法与打包检查
         run: |
@@ -30,6 +69,7 @@ jobs:
           echo "webui.html.gz: $(gzip -9 -n -c web/app.html | wc -c) bytes"
           rm -f web/app.html
 
+      # Go 版本钉死（与本地可复现构建严格一致）
       - uses: actions/setup-go@v5
         with:
           go-version: '1.27.4'
@@ -39,15 +79,23 @@ jobs:
       - name: 获取 sing-box v1.14.4 源码
         run: git clone --depth 1 --branch v1.14.4 https://github.com/SagerNet/sing-box.git "$RUNNER_TEMP/sing-box"
 
-      - name: 交叉编译检查（linux/arm64）
+      - name: 交叉编译独立安装包（linux/arm64）
         env:
           SB: ${{ runner.temp }}/sing-box
           GOARCH: arm64
           TL_RELEASE: '1'
         run: |
-          OUT="$RUNNER_TEMP/tinylane-ci-linux-arm64" sh build.sh
-          gzip -9 -n -k "$RUNNER_TEMP/tinylane-ci-linux-arm64"
-          ls -lh "$RUNNER_TEMP"/tinylane-ci-linux-arm64*
+          mkdir -p "$RUNNER_TEMP/dist"
+          OUT="$RUNNER_TEMP/dist/tinylane-${BUILD_VER}-linux-${GOARCH}"
+          TL_VERSION="$TL_VERSION" OUT="$OUT" sh build.sh
+          gzip -9 -n -k "$OUT"
+          (cd "$RUNNER_TEMP/dist" && sha256sum "tinylane-${BUILD_VER}-linux-${GOARCH}" "tinylane-${BUILD_VER}-linux-${GOARCH}.gz" > "SHA256SUMS-${GOARCH}.txt")
+          printf 'project=tinylane\nversion=%s\nbase_version=%s\nbuild_number=%s\nrun_id=%s\ncommit=%s\nref=%s\narch=linux/%s\nbuilt_at=%s\n' \
+            "$BUILD_VER" "$BASE_VER" "$GITHUB_RUN_NUMBER" "$GITHUB_RUN_ID" "$GITHUB_SHA" "$GITHUB_REF" "$GOARCH" "$(TZ=Asia/Shanghai date '+%Y-%m-%d %H:%M:%S CST')" \
+            > "$RUNNER_TEMP/dist/BUILD_INFO.txt"
+          ls -lh "$RUNNER_TEMP/dist"
+          cat "$RUNNER_TEMP/dist/SHA256SUMS-${GOARCH}.txt"
+          cat "$RUNNER_TEMP/dist/BUILD_INFO.txt"
 
       - name: 运行全套 Go 单元测试
         env:
@@ -55,6 +103,7 @@ jobs:
         run: |
           cd "$SB"
           # TestM7bOOMAdj 需要 CAP_SYS_RESOURCE 写入负值 oom_score_adj
+          set +e
           sudo env \
             "PATH=$PATH" \
             "HOME=$HOME" \
@@ -64,26 +113,200 @@ jobs:
             GOFLAGS=-mod=mod \
             CGO_ENABLED=0 \
             M6D_OUT="$RUNNER_TEMP" \
-            go test -v -count=1 -tags with_quic,with_clash_api,with_gvisor,with_utls ./cmd/tinylane
+            go test -v -count=1 -tags with_quic,with_clash_api,with_gvisor,with_utls ./cmd/tinylane 2>&1 | tee "$RUNNER_TEMP/gotest.log"
+          RC=${PIPESTATUS[0]}
+          set -e
           [ -f "$RUNNER_TEMP/m6d-stress.txt" ] && cat "$RUNNER_TEMP/m6d-stress.txt"
+          if [ "$RC" -ne 0 ]; then
+            grep -nE '--- FAIL:|FAIL\t|\.go:[0-9]+:' "$RUNNER_TEMP/gotest.log" | tail -n 25 | while IFS= read -r ln; do
+              echo "::error::${ln}"
+            done
+            exit "$RC"
+          fi
 
-      - name: 记录正式版可复现校验和并按离线签名自动发布（仅 main 分支正式版本号）
+      - name: 上传内部测试安装包（Actions Artifact）
+        uses: actions/upload-artifact@v4
+        with:
+          name: tinylane-${{ env.BUILD_VER }}-build${{ github.run_number }}-${{ env.SHORT_SHA }}-linux-arm64
+          path: ${{ runner.temp }}/dist/*
+          retention-days: 14
+
+      - name: 滚动更新公开测试入口 Prerelease-Alpha（仅 develop 分支 -alpha.*）
+        if: github.event_name == 'push' && github.ref == 'refs/heads/develop'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GOARCH: arm64
+          BETA_PUB_B64: uC634OKfjMvjM3rVUrovjvaZbmx9FBoEEWp8zA4w7yg=
+          BETA_SIGN_KEY: ${{ secrets.BETA_SIGN_KEY }}
+        run: |
+          case "$BUILD_VER" in
+            *-alpha.*) ;;
+            *) echo "跳过 Prerelease-Alpha：当前版本 $BUILD_VER 不是 -alpha.*"; exit 0 ;;
+          esac
+          # 1. 禁止缺少测试签名私钥时发布未签名 Alpha
+          if [ -z "${BETA_SIGN_KEY:-}" ]; then
+            echo "::error::缺少测试签名私钥 BETA_SIGN_KEY，禁止发布未签名的 Prerelease-Alpha"
+            exit 1
+          fi
+          # 2. 防止旧构建或手动重跑旧流水线覆盖 develop 更新后的构建
+          REMOTE_HEAD=$(git ls-remote origin refs/heads/develop | awk '{print $1}')
+          if [ -n "$REMOTE_HEAD" ] && [ "$REMOTE_HEAD" != "$GITHUB_SHA" ]; then
+            echo "develop 已推进至 ${REMOTE_HEAD::7}，跳过旧提交 ${SHORT_SHA} 的 Prerelease-Alpha 覆盖（Actions Artifact 已保留）"
+            exit 0
+          fi
+
+          RELEASE_TAG="Prerelease-Alpha"
+          BIN_NAME="tinylane-${BUILD_VER}-linux-${GOARCH}"
+          GZ_NAME="${BIN_NAME}.gz"
+          SUM_NAME="SHA256SUMS-${BUILD_VER}-${GOARCH}.txt"
+          SIG_NAME="${SUM_NAME}.sig"
+
+          mkdir -p "$RUNNER_TEMP/alpha-dist"
+          cp "$RUNNER_TEMP/dist/${BIN_NAME}" "$RUNNER_TEMP/dist/${GZ_NAME}" "$RUNNER_TEMP/alpha-dist/"
+          cp "$RUNNER_TEMP/dist/SHA256SUMS-${GOARCH}.txt" "$RUNNER_TEMP/alpha-dist/${SUM_NAME}"
+
+          # 3. 本地签名并用程序内嵌测试公钥验签（按版本号独立命名清单与签名，杜绝上传中途新清单配旧签名）
+          grep -q "\"$BETA_PUB_B64\"" src/cmd/tinylane/m11.go || { echo "::error::程序里的测试公钥和工作流不一致"; exit 1; }
+          printf '%s\n' "$BETA_SIGN_KEY" > "$RUNNER_TEMP/beta.key"
+          chmod 600 "$RUNNER_TEMP/beta.key"
+          openssl pkeyutl -sign -inkey "$RUNNER_TEMP/beta.key" -rawin -in "$RUNNER_TEMP/alpha-dist/${SUM_NAME}" | base64 -w0 > "$RUNNER_TEMP/alpha-dist/${SIG_NAME}"
+          rm -f "$RUNNER_TEMP/beta.key"
+          { printf '\060\052\060\005\006\003\053\145\160\003\041\000'; echo "$BETA_PUB_B64" | base64 -d; } > "$RUNNER_TEMP/bpub.der"
+          openssl pkey -pubin -inform DER -in "$RUNNER_TEMP/bpub.der" -out "$RUNNER_TEMP/bpub.pem"
+          base64 -d "$RUNNER_TEMP/alpha-dist/${SIG_NAME}" > "$RUNNER_TEMP/bsig.bin"
+          openssl pkeyutl -verify -pubin -inkey "$RUNNER_TEMP/bpub.pem" -rawin -in "$RUNNER_TEMP/alpha-dist/${SUM_NAME}" -sigfile "$RUNNER_TEMP/bsig.bin"
+          SIGN_STATUS="测试版专用 Ed25519 签名已校验（独立版本清单 ${SUM_NAME}，与正式版签名链严格分离）"
+
+          LAST_STABLE=$(git tag -l 'v*.*.*' --sort=-v:refname | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | head -1 || true)
+          if [ -n "$LAST_STABLE" ]; then
+            COMMITS=$(git log "${LAST_STABLE}..HEAD" --no-merges --pretty=format:'- `%h` %s' -n 20)
+          else
+            COMMITS=$(git log --no-merges --pretty=format:'- `%h` %s' -n 10)
+          fi
+          BUILT_AT=$(TZ=Asia/Shanghai date '+%Y-%m-%d %H:%M:%S CST')
+          python3 - "$BUILD_VER" "$GITHUB_RUN_NUMBER" "$SHORT_SHA" "$BUILT_AT" "$SIGN_STATUS" "$LAST_STABLE" "$COMMITS" > "$RUNNER_TEMP/alpha-notes.md" <<'PY'
+          import sys
+          ver, run_no, sha, built_at, sign_st, last_stable, commits = sys.argv[1:8]
+          hdr = f"（自 {last_stable} 起）" if last_stable else ""
+          body = commits.strip() or "- 无新提交"
+          print(f"""> **滚动开发测试通道（Prerelease-Alpha）**：本入口始终只展示 `develop` 分支最新一次自动构建，不面向稳定版用户推送。
+
+          - **版本**：`v{ver}`
+          - **构建编号**：`#{run_no}`
+          - **提交**：`{sha}`（`develop`）
+          - **构建时间**：{built_at}
+          - **签名状态**：{sign_st}
+
+          ### 最近变更{hdr}
+
+          {body}
+          """.replace("\n          ", "\n"))
+          PY
+
+          # 将滚动标签指向当前 develop 最新提交
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git tag -f "$RELEASE_TAG" "$GITHUB_SHA"
+          git push -f origin "refs/tags/${RELEASE_TAG}"
+
+          # 4. 严格原子切换：先上传新版本二进制/.gz 与独立版本清单，最后单独上传 .sig 作为原子提交点，
+          #    m11.go 仅在三件套齐备后才切到新版本；切换完成后再清理旧版本文件
+          if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+            gh release upload "$RELEASE_TAG" \
+              "$RUNNER_TEMP/alpha-dist/${BIN_NAME}" \
+              "$RUNNER_TEMP/alpha-dist/${GZ_NAME}" \
+              "$RUNNER_TEMP/alpha-dist/${SUM_NAME}" \
+              --clobber
+            gh release upload "$RELEASE_TAG" "$RUNNER_TEMP/alpha-dist/${SIG_NAME}" --clobber
+            gh release edit "$RELEASE_TAG" --prerelease --title "Prerelease-Alpha (v${BUILD_VER})" --notes-file "$RUNNER_TEMP/alpha-notes.md"
+            gh api "repos/${GITHUB_REPOSITORY}/releases/tags/${RELEASE_TAG}" --jq '.assets[] | "\(.id)\t\(.name)"' | while IFS=$'\t' read -r aid aname; do
+              case "$aname" in
+                "$BIN_NAME"|"$GZ_NAME"|"$SUM_NAME"|"$SIG_NAME") ;;
+                *) gh api -X DELETE "repos/${GITHUB_REPOSITORY}/releases/assets/${aid}" >/dev/null ;;
+              esac
+            done
+          else
+            gh release create "$RELEASE_TAG" \
+              "$RUNNER_TEMP/alpha-dist/${BIN_NAME}" \
+              "$RUNNER_TEMP/alpha-dist/${GZ_NAME}" \
+              "$RUNNER_TEMP/alpha-dist/${SUM_NAME}" \
+              "$RUNNER_TEMP/alpha-dist/${SIG_NAME}" \
+              --target develop --prerelease \
+              --title "Prerelease-Alpha (v${BUILD_VER})" \
+              --notes-file "$RUNNER_TEMP/alpha-notes.md"
+          fi
+
+      - name: 发布独立 Beta / RC 预发布版（保留历史，不覆盖已发布 Tag）
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GOARCH: arm64
+          PUB_B64: vhFLnHxnQ4g3mnGRf8Yjw/mB7myftoeGWXyyasc2eKI=
+          BETA_PUB_B64: uC634OKfjMvjM3rVUrovjvaZbmx9FBoEEWp8zA4w7yg=
+          BETA_SIGN_KEY: ${{ secrets.BETA_SIGN_KEY }}
+        run: |
+          TAG="${GITHUB_REF_NAME}"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "::error::预发布版 ${TAG} 已存在，规范禁止覆盖已发布版本，请递增版本号后重新打 Tag"
+            exit 1
+          fi
+          mkdir -p "$RUNNER_TEMP/pre-dist"
+          cp "$RUNNER_TEMP/dist/tinylane-${BUILD_VER}-linux-${GOARCH}" \
+             "$RUNNER_TEMP/dist/tinylane-${BUILD_VER}-linux-${GOARCH}.gz" \
+             "$RUNNER_TEMP/dist/SHA256SUMS-${GOARCH}.txt" \
+             "$RUNNER_TEMP/pre-dist/"
+          SIG_DIR="release-sigs/${TAG}"
+          S="SHA256SUMS-${GOARCH}.txt"
+          if [ -f "${SIG_DIR}/${S}" ] && [ -f "${SIG_DIR}/${S}.sig" ]; then
+            cmp -s "$RUNNER_TEMP/pre-dist/${S}" "${SIG_DIR}/${S}" || { echo "::error::${TAG} 编译产物与离线签名清单不一致"; exit 1; }
+            { printf '\060\052\060\005\006\003\053\145\160\003\041\000'; echo "$PUB_B64" | base64 -d; } > "$RUNNER_TEMP/pub.der"
+            openssl pkey -pubin -inform DER -in "$RUNNER_TEMP/pub.der" -out "$RUNNER_TEMP/pub.pem"
+            base64 -d "${SIG_DIR}/${S}.sig" > "$RUNNER_TEMP/sig.bin"
+            openssl pkeyutl -verify -pubin -inkey "$RUNNER_TEMP/pub.pem" -rawin -in "${SIG_DIR}/${S}" -sigfile "$RUNNER_TEMP/sig.bin"
+            cp "${SIG_DIR}/${S}.sig" "$RUNNER_TEMP/pre-dist/"
+          elif [ -n "${BETA_SIGN_KEY:-}" ]; then
+            grep -q "\"$BETA_PUB_B64\"" src/cmd/tinylane/m11.go || { echo "::error::程序里的测试公钥和工作流不一致"; exit 1; }
+            printf '%s\n' "$BETA_SIGN_KEY" > "$RUNNER_TEMP/beta.key"
+            chmod 600 "$RUNNER_TEMP/beta.key"
+            openssl pkeyutl -sign -inkey "$RUNNER_TEMP/beta.key" -rawin -in "$RUNNER_TEMP/pre-dist/${S}" | base64 -w0 > "$RUNNER_TEMP/pre-dist/${S}.sig"
+            rm -f "$RUNNER_TEMP/beta.key"
+            { printf '\060\052\060\005\006\003\053\145\160\003\041\000'; echo "$BETA_PUB_B64" | base64 -d; } > "$RUNNER_TEMP/bpub.der"
+            openssl pkey -pubin -inform DER -in "$RUNNER_TEMP/bpub.der" -out "$RUNNER_TEMP/bpub.pem"
+            base64 -d "$RUNNER_TEMP/pre-dist/${S}.sig" > "$RUNNER_TEMP/bsig.bin"
+            openssl pkeyutl -verify -pubin -inkey "$RUNNER_TEMP/bpub.pem" -rawin -in "$RUNNER_TEMP/pre-dist/${S}" -sigfile "$RUNNER_TEMP/bsig.bin"
+          else
+            echo "::error::未找到 ${SIG_DIR}/${S}.sig 且未配置 BETA_SIGN_KEY，拒绝发布未签名安装包"
+            exit 1
+          fi
+          python3 - "$BUILD_VER" "$GITHUB_RUN_NUMBER" "$SHORT_SHA" > "$RUNNER_TEMP/pre-notes.md" <<'PY'
+          import sys, re
+          ver, run_no, sha = sys.argv[1], sys.argv[2], sys.argv[3]
+          base = ver.split("-", 1)[0]
+          txt = open("CHANGELOG.md", encoding="utf-8").read()
+          m = re.search(rf'^##\s+v?{re.escape(ver)}(?:\s|$|（|—)[^\n]*\n(.*?)(?=\n##\s|\Z)', txt, re.M | re.S)
+          if not m:
+              m = re.search(rf'^##\s+v?{re.escape(base)}(?:\s|$|（|—)[^\n]*\n(.*?)(?=\n##\s|\Z)', txt, re.M | re.S)
+          body = m.group(1).strip() if m else f"### 更新内容\n\n- 预发布测试版 `v{ver}`（构建 #{run_no} · `{sha}`）"
+          print(f"> **预发布测试版（\`v{ver}\`）** · 构建 \`#{run_no}\` · 提交 \`{sha}\` · 仅推送给开启「接收测试版」的设备。\n\n{body}")
+          PY
+          gh release create "$TAG" "$RUNNER_TEMP"/pre-dist/* \
+            --prerelease --title "TinyLane ${BUILD_VER}" \
+            --notes-file "$RUNNER_TEMP/pre-notes.md"
+
+      - name: 记录正式版可复现校验和并按离线主私钥签名自动发布（仅 main 分支正式版）
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         env:
           GH_TOKEN: ${{ github.token }}
           GOARCH: arm64
           PUB_B64: vhFLnHxnQ4g3mnGRf8Yjw/mB7myftoeGWXyyasc2eKI=
         run: |
-          VER=$(sed -n 's/^const tlVersion = "\(.*\)"$/\1/p' src/cmd/tinylane/main.go)
+          VER="$BUILD_VER"
           case "$VER" in
-            *-*) echo "跳过正式版校验：当前版本号 $VER 含预发布后缀"; exit 0 ;;
+            *-*) echo "跳过正式版发布：当前版本号 $VER 含预发布后缀"; exit 0 ;;
           esac
           TAG="v${VER}"
-          mkdir -p "$RUNNER_TEMP/main-dist"
-          cp "$RUNNER_TEMP/tinylane-ci-linux-${GOARCH}" "$RUNNER_TEMP/main-dist/tinylane-${VER}-linux-${GOARCH}"
-          cp "$RUNNER_TEMP/tinylane-ci-linux-${GOARCH}.gz" "$RUNNER_TEMP/main-dist/tinylane-${VER}-linux-${GOARCH}.gz"
-          (cd "$RUNNER_TEMP/main-dist" && sha256sum "tinylane-${VER}-linux-${GOARCH}" "tinylane-${VER}-linux-${GOARCH}.gz" > "SHA256SUMS-${GOARCH}.txt" && cat "SHA256SUMS-${GOARCH}.txt")
-          SUMS=$(cat "$RUNNER_TEMP/main-dist/SHA256SUMS-${GOARCH}.txt")
+          S="SHA256SUMS-${GOARCH}.txt"
+          SUMS=$(cat "$RUNNER_TEMP/dist/${S}")
           jq -n \
             --arg sha "$GITHUB_SHA" \
             --arg title "SHA256SUMS-${GOARCH}.txt (${TAG})" \
@@ -91,31 +314,35 @@ jobs:
             '{name:"reproducible-sha256",head_sha:$sha,status:"completed",conclusion:"success",output:{title:$title,summary:$summary}}' \
             | gh api -X POST "repos/${GITHUB_REPOSITORY}/check-runs" --input - >/dev/null
           if gh release view "$TAG" >/dev/null 2>&1; then
-            echo "正式版 ${TAG} 已存在，跳过自动创建"
+            echo "正式版 ${TAG} 已存在，规范禁止覆盖已发布版本"
             exit 0
           fi
           SIG_DIR="release-sigs/${TAG}"
-          S="SHA256SUMS-${GOARCH}.txt"
           if [ ! -f "${SIG_DIR}/${S}" ] || [ ! -f "${SIG_DIR}/${S}.sig" ]; then
-            echo "未找到 ${SIG_DIR}/${S} 与 .sig，等待离线签名后自动发布正式版 ${TAG}"
+            echo "未找到 ${SIG_DIR}/${S} 与 .sig，等待离线主私钥签名后自动发布正式版 ${TAG}"
             exit 0
           fi
-          grep -q "\"$PUB_B64\"" src/cmd/tinylane/m11.go || { echo "::error::程序里的公钥和工作流里的不一样"; exit 1; }
-          if ! cmp -s "$RUNNER_TEMP/main-dist/${S}" "${SIG_DIR}/${S}"; then
-            echo "::error::编译产物和签名清单不一致（构建不可复现或源码不是签名时的那份）"
-            diff "${SIG_DIR}/${S}" "$RUNNER_TEMP/main-dist/${S}" || true
+          grep -q "\"$PUB_B64\"" src/cmd/tinylane/m11.go || { echo "::error::程序里的正式公钥和工作流不一致"; exit 1; }
+          if ! cmp -s "$RUNNER_TEMP/dist/${S}" "${SIG_DIR}/${S}"; then
+            echo "::error::编译产物和离线签名清单不一致（构建不可复现或源码不是签名时的那份）"
+            diff "${SIG_DIR}/${S}" "$RUNNER_TEMP/dist/${S}" || true
             exit 1
           fi
           { printf '\060\052\060\005\006\003\053\145\160\003\041\000'; echo "$PUB_B64" | base64 -d; } > "$RUNNER_TEMP/pub.der"
           openssl pkey -pubin -inform DER -in "$RUNNER_TEMP/pub.der" -out "$RUNNER_TEMP/pub.pem"
           base64 -d "${SIG_DIR}/${S}.sig" > "$RUNNER_TEMP/sig.bin"
           openssl pkeyutl -verify -pubin -inkey "$RUNNER_TEMP/pub.pem" -rawin -in "${SIG_DIR}/${S}" -sigfile "$RUNNER_TEMP/sig.bin"
-          cp "${SIG_DIR}/${S}.sig" "$RUNNER_TEMP/main-dist/"
+          mkdir -p "$RUNNER_TEMP/main-dist"
+          cp "$RUNNER_TEMP/dist/tinylane-${VER}-linux-${GOARCH}" \
+             "$RUNNER_TEMP/dist/tinylane-${VER}-linux-${GOARCH}.gz" \
+             "$RUNNER_TEMP/dist/${S}" \
+             "${SIG_DIR}/${S}.sig" \
+             "$RUNNER_TEMP/main-dist/"
           python3 - "$VER" > "$RUNNER_TEMP/release-notes.md" <<'PY'
           import sys, re
           ver = sys.argv[1]
           txt = open("CHANGELOG.md", encoding="utf-8").read()
-          m = re.search(rf'^##\s+v?{re.escape(ver)}(?:\s|$|（)[^\n]*\n(.*?)(?=\n##\s|\Z)', txt, re.M | re.S)
+          m = re.search(rf'^##\s+v?{re.escape(ver)}(?:\s|$|（|—)[^\n]*\n(.*?)(?=\n##\s|\Z)', txt, re.M | re.S)
           body = m.group(1).strip() if m else ""
           if not body:
               body = f"### 更新内容\n\n- 正式版发布（v{ver}）"
@@ -128,74 +355,13 @@ jobs:
             "$RUNNER_TEMP/main-dist/${S}.sig" \
             --target main --latest --title "TinyLane ${VER}" --notes-file "$RUNNER_TEMP/release-notes.md"
 
-      - name: 自动发布测试版预发布包（仅 beta 分支且含预发布版本号）
-        if: github.event_name == 'push' && github.ref == 'refs/heads/beta'
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GOARCH: arm64
-          PUB_B64: vhFLnHxnQ4g3mnGRf8Yjw/mB7myftoeGWXyyasc2eKI=
-          BETA_PUB_B64: uC634OKfjMvjM3rVUrovjvaZbmx9FBoEEWp8zA4w7yg=
-          BETA_SIGN_KEY: ${{ secrets.BETA_SIGN_KEY }}
-        run: |
-          VER=$(sed -n 's/^const tlVersion = "\(.*\)"$/\1/p' src/cmd/tinylane/main.go)
-          case "$VER" in
-            *-*) ;;
-            *) echo "跳过预发布：当前版本号 $VER 不含预发布后缀"; exit 0 ;;
-          esac
-          TAG="v${VER}"
-          mkdir -p "$RUNNER_TEMP/beta-dist"
-          cp "$RUNNER_TEMP/tinylane-ci-linux-${GOARCH}" "$RUNNER_TEMP/beta-dist/tinylane-${VER}-linux-${GOARCH}"
-          cp "$RUNNER_TEMP/tinylane-ci-linux-${GOARCH}.gz" "$RUNNER_TEMP/beta-dist/tinylane-${VER}-linux-${GOARCH}.gz"
-          (cd "$RUNNER_TEMP/beta-dist" && sha256sum "tinylane-${VER}-linux-${GOARCH}" "tinylane-${VER}-linux-${GOARCH}.gz" > "SHA256SUMS-${GOARCH}.txt")
-          SIG_DIR="release-sigs/${TAG}"
-          SIGNED_NOTE="（未附签名：可手动下载测试；配置仓库 Secret BETA_SIGN_KEY 或补齐 release-sigs/${TAG}/ 签名后即可面板一键安装）"
-          if [ -f "${SIG_DIR}/SHA256SUMS-${GOARCH}.txt" ] && [ -f "${SIG_DIR}/SHA256SUMS-${GOARCH}.txt.sig" ]; then
-            if cmp -s "$RUNNER_TEMP/beta-dist/SHA256SUMS-${GOARCH}.txt" "${SIG_DIR}/SHA256SUMS-${GOARCH}.txt"; then
-              { printf '\060\052\060\005\006\003\053\145\160\003\041\000'; echo "$PUB_B64" | base64 -d; } > "$RUNNER_TEMP/pub.der"
-              openssl pkey -pubin -inform DER -in "$RUNNER_TEMP/pub.der" -out "$RUNNER_TEMP/pub.pem"
-              base64 -d "${SIG_DIR}/SHA256SUMS-${GOARCH}.txt.sig" > "$RUNNER_TEMP/sig.bin"
-              if openssl pkeyutl -verify -pubin -inkey "$RUNNER_TEMP/pub.pem" -rawin -in "${SIG_DIR}/SHA256SUMS-${GOARCH}.txt" -sigfile "$RUNNER_TEMP/sig.bin"; then
-                cp "${SIG_DIR}/SHA256SUMS-${GOARCH}.txt.sig" "$RUNNER_TEMP/beta-dist/"
-                SIGNED_NOTE="（已通过主 Ed25519 官方签名校验：在面板开启「接收测试版推送」即可一键更新）"
-              fi
-            fi
-          elif [ -n "${BETA_SIGN_KEY:-}" ]; then
-            printf '%s\n' "$BETA_SIGN_KEY" > "$RUNNER_TEMP/beta.key"
-            chmod 600 "$RUNNER_TEMP/beta.key"
-            openssl pkeyutl -sign -inkey "$RUNNER_TEMP/beta.key" -rawin -in "$RUNNER_TEMP/beta-dist/SHA256SUMS-${GOARCH}.txt" | base64 -w0 > "$RUNNER_TEMP/beta-dist/SHA256SUMS-${GOARCH}.txt.sig"
-            rm -f "$RUNNER_TEMP/beta.key"
-            { printf '\060\052\060\005\006\003\053\145\160\003\041\000'; echo "$BETA_PUB_B64" | base64 -d; } > "$RUNNER_TEMP/bpub.der"
-            openssl pkey -pubin -inform DER -in "$RUNNER_TEMP/bpub.der" -out "$RUNNER_TEMP/bpub.pem"
-            base64 -d "$RUNNER_TEMP/beta-dist/SHA256SUMS-${GOARCH}.txt.sig" > "$RUNNER_TEMP/bsig.bin"
-            openssl pkeyutl -verify -pubin -inkey "$RUNNER_TEMP/bpub.pem" -rawin -in "$RUNNER_TEMP/beta-dist/SHA256SUMS-${GOARCH}.txt" -sigfile "$RUNNER_TEMP/bsig.bin"
-            SIGNED_NOTE="（已通过测试版专用 Ed25519 签名校验：在面板开启「接收测试版推送」即可一键更新）"
-          fi
-          python3 - "$VER" > "$RUNNER_TEMP/notes.md" <<'PY'
-          import sys, re
-          ver = sys.argv[1]
-          txt = open("CHANGELOG.md", encoding="utf-8").read()
-          m = re.search(rf'^##\s+v?{re.escape(ver)}(?:\s|$|（)[^\n]*\n(.*?)(?=\n##\s|\Z)', txt, re.M | re.S)
-          body = m.group(1).strip() if m else ""
-          if not body:
-              body = f"### 更新内容\n\n- 测试版自动构建（v{ver}）"
-          print(body)
-          PY
-          if [ ! -f "$RUNNER_TEMP/beta-dist/SHA256SUMS-${GOARCH}.txt.sig" ]; then
-            printf '\n> 提示：本包未附带签名文件，仅支持手动下载测试。\n' >> "$RUNNER_TEMP/notes.md"
-          fi
-          if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" "$RUNNER_TEMP"/beta-dist/* --clobber
-            gh release edit "$TAG" --prerelease --title "TinyLane ${VER} (Beta)" --notes-file "$RUNNER_TEMP/notes.md"
-          else
-            gh release create "$TAG" "$RUNNER_TEMP"/beta-dist/* --target beta --prerelease --title "TinyLane ${VER} (Beta)" --notes-file "$RUNNER_TEMP/notes.md"
-          fi
-
   sync-release-notes:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: test-and-build
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: 同步正式版 Release 说明、统一标题并清理已过期的预发布版
+      - name: 同步当前正式版 Release 说明与标题（不覆盖安装包、不删历史 RC / Alpha）
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -203,19 +369,8 @@ jobs:
           import json, os, re, subprocess, tempfile
 
           rels = json.loads(subprocess.check_output(["gh", "api", "repos/{owner}/{repo}/releases?per_page=100"]).decode())
-          formal_tags = {r["tag_name"] for r in rels if not r.get("prerelease") and not r.get("draft")}
 
-          # 1. 清理已被正式版替代的预发布 Release 及其 tag（如 v0.5.0 已正式发布后清理 v0.5.0-rc*）
-          for r in rels:
-              if not r.get("prerelease"):
-                  continue
-              t = r["tag_name"]
-              base = t.split("-", 1)[0]
-              if base in formal_tags:
-                  subprocess.check_call(["gh", "release", "delete", t, "--yes", "--cleanup-tag"])
-                  print(f"deleted superseded prerelease {t}")
-
-          # 2. 统一缺少 TinyLane 前缀的正式版标题（如 v0.4.6 -> TinyLane 0.4.6）
+          # 1. 统一缺少 TinyLane 前缀的正式版标题
           for r in rels:
               if r.get("prerelease") or r.get("draft"):
                   continue
@@ -227,9 +382,10 @@ jobs:
                   subprocess.check_call(["gh", "release", "edit", t, "--title", new_title])
                   print(f"renamed release {t}: {nm!r} -> {new_title!r}")
 
-          # 3. 按 CHANGELOG.md 同步当前正式版说明（不改动安装包）
-          ver = re.search(r'^const tlVersion = "([^"]+)"$', open("src/cmd/tinylane/main.go").read(), re.M).group(1)
-          if "-" in ver:
+          # 2. 按 CHANGELOG.md 同步当前正式版说明（不改动安装包）
+          m_ver = re.search(r'^(?:const|var) tlVersion = "([^"]+)"$', open("src/cmd/tinylane/main.go").read(), re.M)
+          ver = m_ver.group(1) if m_ver else ""
+          if not ver or "-" in ver:
               print(f"skip prerelease {ver}")
               raise SystemExit(0)
           tag = "v" + ver
@@ -238,7 +394,7 @@ jobs:
               print(f"release {tag} not created yet, skip")
               raise SystemExit(0)
           changelog = open("CHANGELOG.md", encoding="utf-8").read()
-          m = re.search(rf'^##\s+v?{re.escape(ver)}(?:\s|$|（)[^\n]*\n(.*?)(?=\n##\s|\Z)', changelog, re.M | re.S)
+          m = re.search(rf'^##\s+v?{re.escape(ver)}(?:\s|$|（|—)[^\n]*\n(.*?)(?=\n##\s|\Z)', changelog, re.M | re.S)
           if not m:
               raise SystemExit(0)
           want = m.group(1).strip()
@@ -253,45 +409,4 @@ jobs:
               print(f"updated {tag} release notes ({len(want)} chars)")
           finally:
               os.remove(p)
-          PY
-
-  sync-beta-notes:
-    if: github.event_name == 'push' && github.ref == 'refs/heads/beta'
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - name: 同步历史测试版 Release 说明（按 CHANGELOG.md 补齐，不改动安装包）
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          python3 - <<'PY'
-          import json, os, re, subprocess, tempfile
-
-          cur_ver = re.search(r'^const tlVersion = "([^"]+)"$', open("src/cmd/tinylane/main.go").read(), re.M).group(1)
-          cur_tag = "v" + cur_ver
-          changelog = open("CHANGELOG.md", encoding="utf-8").read()
-          rels = json.loads(subprocess.check_output(["gh", "api", "repos/{owner}/{repo}/releases?per_page=30"]).decode())
-
-          for r in rels:
-              if not r.get("prerelease"):
-                  continue
-              tag = r["tag_name"]
-              if tag == cur_tag:
-                  continue
-              ver = tag.lstrip("v")
-              m = re.search(rf'^##\s+v?{re.escape(ver)}(?:\s|$|（)[^\n]*\n(.*?)(?=\n##\s|\Z)', changelog, re.M | re.S)
-              if not m:
-                  continue
-              want = m.group(1).strip()
-              if not want or (r.get("body") or "").strip() == want:
-                  print(f"skip {tag} (already clean)")
-                  continue
-              with tempfile.NamedTemporaryFile("w", encoding="utf-8", delete=False) as tf:
-                  tf.write(want + "\n")
-                  p = tf.name
-              try:
-                  subprocess.check_call(["gh", "release", "edit", tag, "--notes-file", p])
-                  print(f"updated {tag} ({len(want)} chars)")
-              finally:
-                  os.remove(p)
           PY

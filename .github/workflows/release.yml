@@ -18,6 +18,7 @@ permissions:
 
 jobs:
   build:
+    if: github.event_name != 'release' || !github.event.release.prerelease
     runs-on: ubuntu-latest
     strategy:
       matrix:
@@ -43,7 +44,7 @@ jobs:
         run: |
           go version
           VER="${GITHUB_REF_NAME#v}"
-          [ "$GITHUB_EVENT_NAME" = release ] || VER=$(sed -n 's/^const tlVersion = "\(.*\)"$/\1/p' src/cmd/tinylane/main.go)
+          [ "$GITHUB_EVENT_NAME" = release ] || VER=$(sed -nE 's/^(const|var) tlVersion = "([^"]+)"$/\2/p' src/cmd/tinylane/main.go)
           echo "VER=$VER" >> "$GITHUB_ENV"
           OUT="$PWD/dist/tinylane-${VER}-linux-${GOARCH}"
           OUT="$OUT" sh build.sh

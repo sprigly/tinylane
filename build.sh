@@ -33,5 +33,8 @@ cd "$SB"
 # 默认输出 out/tinylane-dev-*；发布版用 OUT= 指定，别覆盖 out/ 里的回滚用二进制
 OUT=${OUT:-$HERE/out/tinylane-dev-linux-$GOARCH}
 mkdir -p "$(dirname "$OUT")"
-go build -trimpath -buildvcs=false -ldflags "-s -w -buildid= -X github.com/sagernet/sing-box/constant.Version=1.14.4 -X main.builtinBypass=${TL_BUILTIN_BYPASS:-}" -tags with_quic,with_clash_api,with_gvisor,with_utls -o "$OUT" ./cmd/tinylane
+# 可选：TL_VERSION 仅用于 develop 滚动 Alpha 构建注入 -alpha.<build>；正式版 / RC / Beta 不设置以保持逐字节可复现
+VER_LDFLAG=""
+[ -n "${TL_VERSION:-}" ] && VER_LDFLAG="-X main.tlVersion=${TL_VERSION}"
+go build -trimpath -buildvcs=false -ldflags "-s -w -buildid= -X github.com/sagernet/sing-box/constant.Version=1.14.4 -X main.builtinBypass=${TL_BUILTIN_BYPASS:-} ${VER_LDFLAG}" -tags with_quic,with_clash_api,with_gvisor,with_utls -o "$OUT" ./cmd/tinylane
 ls -l "$OUT"

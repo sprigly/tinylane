@@ -85,13 +85,14 @@ type UpdateConf struct {
 
 var verRe = regexp.MustCompile(`^v?(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.]+))?$`)
 var formalTagRe = regexp.MustCompile(`^v\d+\.\d+\.\d+$`)
-var preTagRe = regexp.MustCompile(`^v\d+\.\d+\.\d+-(?:rc|beta|m)\d+$`)
-var preRe = regexp.MustCompile(`^(m|beta|rc)(\d+)$`)
+var preTagRe = regexp.MustCompile(`^v\d+\.\d+\.\d+-(?:rc|beta|alpha|m)\.?\d+$`)
+var rollingPreTagRe = regexp.MustCompile(`(?i)^prerelease-alpha$`)
+var preRe = regexp.MustCompile(`^(m|alpha|beta|rc)\.?(\d+)$`)
 
 type semver struct {
 	n    [3]int
 	pre  string
-	kind int // 4 正式版 · 3 rcN · 2 betaN · 1 mN · 0 其他预发布
+	kind int // 5 正式版 · 4 rc.N · 3 beta.N · 2 alpha.N · 1 mN · 0 其他预发布
 	pn   int
 }
 
@@ -107,10 +108,12 @@ func parseVer(s string) (semver, bool) {
 	v.pre = m[4]
 	switch pm := preRe.FindStringSubmatch(v.pre); {
 	case v.pre == "":
-		v.kind = 4
+		v.kind = 5
 	case pm != nil && pm[1] == "rc":
-		v.kind, v.pn = 3, atoiSafe(pm[2])
+		v.kind, v.pn = 4, atoiSafe(pm[2])
 	case pm != nil && pm[1] == "beta":
+		v.kind, v.pn = 3, atoiSafe(pm[2])
+	case pm != nil && pm[1] == "alpha":
 		v.kind, v.pn = 2, atoiSafe(pm[2])
 	case pm != nil:
 		v.kind, v.pn = 1, atoiSafe(pm[2])
@@ -156,8 +159,9 @@ func sign(x int) int {
 	return 0
 }
 
-func isFormalTag(t string) bool { return formalTagRe.MatchString(t) }
-func isPreTag(t string) bool    { return preTagRe.MatchString(t) }
+func isFormalTag(t string) bool     { return formalTagRe.MatchString(t) }
+func isPreTag(t string) bool        { return preTagRe.MatchString(t) }
+func isRollingPreTag(t string) bool { return rollingPreTagRe.MatchString(t) }
 
 // ---------------- 签名 / 校验 ----------------
 
@@ -466,8 +470,55 @@ type ghRelease struct {
 	} `json:"assets"`
 }
 
+// ghReleaseVer：提取 Release 对应的真实 SemVer 版本号。
+// 正式版 / 独立预发布 Tag 直接取 Tag（去 v 前缀）；固定滚动测试入口（Prerelease-Alpha）
+// 仅在某版本的带版本号三件套（tinylane-<ver>-linux-<arch>.gz + SHA256SUMS-<ver>-<arch>.txt + .sig）
+// 全部就绪时才视作可切换版本，杜绝上传中途切到半成品或新清单配旧签名；若无带版本号清单则兼容旧格式。
+func ghReleaseVer(g ghRelease, arch string) string {
+	if isFormalTag(g.Tag) || isPreTag(g.Tag) {
+		return strings.TrimPrefix(g.Tag, "v")
+	}
+	if g.Prerelease && isRollingPreTag(g.Tag) {
+		suffix := "-linux-" + arch + ".gz"
+		has := make(map[string]bool, len(g.Assets))
+		for _, a := range g.Assets {
+			has[a.Name] = true
+		}
+		bestAtomic := ""
+		bestLegacy := ""
+		legacyReady := has["SHA256SUMS-"+arch+".txt"] && has["SHA256SUMS-"+arch+".txt.sig"]
+		for _, a := range g.Assets {
+			if !strings.HasPrefix(a.Name, "tinylane-") || !strings.HasSuffix(a.Name, suffix) {
+				continue
+			}
+			v := strings.TrimSuffix(strings.TrimPrefix(a.Name, "tinylane-"), suffix)
+			sv, ok := parseVer(v)
+			if !ok || sv.pre == "" {
+				continue
+			}
+			if has["SHA256SUMS-"+v+"-"+arch+".txt"] && has["SHA256SUMS-"+v+"-"+arch+".txt.sig"] {
+				if bestAtomic == "" || cmpVer(v, bestAtomic) > 0 {
+					bestAtomic = v
+				}
+			} else if legacyReady {
+				if bestLegacy == "" || cmpVer(v, bestLegacy) > 0 {
+					bestLegacy = v
+				}
+			}
+		}
+		if bestAtomic != "" {
+			return bestAtomic
+		}
+		return bestLegacy
+	}
+	return ""
+}
+
 func relFromGH(g ghRelease, arch string) relInfo {
-	ver := strings.TrimPrefix(g.Tag, "v")
+	ver := ghReleaseVer(g, arch)
+	if ver == "" {
+		ver = strings.TrimPrefix(g.Tag, "v")
+	}
 	r := relInfo{Tag: g.Tag, Ver: ver, Name: g.Name, Published: g.Published, URL: g.HTML, Prerelease: g.Prerelease || !isFormalTag(g.Tag)}
 	notes := []rune(strings.TrimSpace(g.Body))
 	if len(notes) > updNotesMax {
@@ -475,6 +526,11 @@ func relFromGH(g ghRelease, arch string) relInfo {
 	}
 	r.Notes = string(notes)
 	base := "tinylane-" + ver + "-linux-" + arch
+	verSums := "SHA256SUMS-" + ver + "-" + arch + ".txt"
+	verSig := verSums + ".sig"
+	legSums := "SHA256SUMS-" + arch + ".txt"
+	legSig := legSums + ".sig"
+	var legSumsURL, legSigURL string
 	var miss []string
 	for _, a := range g.Assets {
 		switch a.Name {
@@ -482,11 +538,19 @@ func relFromGH(g ghRelease, arch string) relInfo {
 			r.GzURL, r.GzSize = a.URL, a.Size
 		case base:
 			r.RawSize = a.Size
-		case "SHA256SUMS-" + arch + ".txt":
+		case verSums:
 			r.SumsURL = a.URL
-		case "SHA256SUMS-" + arch + ".txt.sig":
+		case verSig:
 			r.SigURL = a.URL
+		case legSums:
+			legSumsURL = a.URL
+		case legSig:
+			legSigURL = a.URL
 		}
+	}
+	// 仅当带版本号清单与签名未成对出现时，整体回落到无版本号清单与签名（绝不混用）
+	if r.SumsURL == "" || r.SigURL == "" {
+		r.SumsURL, r.SigURL = legSumsURL, legSigURL
 	}
 	if r.GzURL == "" {
 		miss = append(miss, base+".gz")
@@ -815,25 +879,29 @@ func (u *Updater) pickReleaseCond(ctx context.Context, allowBeta bool, ifNoneMat
 		return nil, ifNoneMatch, err
 	}
 	var best *ghRelease
+	var bestVer string
 	for i := range list {
 		g := &list[i]
 		if g.Draft {
 			continue
 		}
+		var ver string
 		if allowBeta {
-			if !(isFormalTag(g.Tag) || isPreTag(g.Tag)) {
+			ver = ghReleaseVer(*g, u.arch)
+			if ver == "" {
 				continue
 			}
 		} else {
 			if g.Prerelease || !isFormalTag(g.Tag) {
 				continue
 			}
+			ver = strings.TrimPrefix(g.Tag, "v")
 		}
-		if !ok(strings.TrimPrefix(g.Tag, "v")) {
+		if !ok(ver) {
 			continue
 		}
-		if best == nil || cmpVer(g.Tag, best.Tag) > 0 {
-			best = g
+		if best == nil || cmpVer(ver, bestVer) > 0 {
+			best, bestVer = g, ver
 		}
 	}
 	if best == nil {
@@ -845,11 +913,16 @@ func (u *Updater) pickReleaseCond(ctx context.Context, allowBeta bool, ifNoneMat
 
 func (u *Updater) fetchTag(ctx context.Context, ver string) (*relInfo, error) {
 	var g ghRelease
-	if err := u.getJSON(ctx, "/repos/"+u.repo+"/releases/tags/v"+ver, &g); err != nil {
-		return nil, err
+	err := u.getJSON(ctx, "/repos/"+u.repo+"/releases/tags/v"+ver, &g)
+	if err == nil {
+		r := relFromGH(g, u.arch)
+		return &r, nil
 	}
-	r := relFromGH(g, u.arch)
-	return &r, nil
+	// 固定滚动测试入口（Prerelease-Alpha）没有独立 vX.Y.Z-alpha.N Tag：仅在开启测试版时按资产版本号回落查找
+	if errors.Is(err, errNotFound) && u.betaOn() && !isFormalTag("v"+ver) {
+		return u.pickRelease(ctx, true, func(v string) bool { return v == ver })
+	}
+	return nil, err
 }
 
 // Check：立刻查一次（面板按钮 / 按设定频率自动检查，支持 ETag 304 免限流）。
