@@ -15,13 +15,17 @@
 [![License: GPL-3.0](https://img.shields.io/badge/License-GPL--3.0-16A34A)](LICENSE)
 [![GitHub Release](https://img.shields.io/github/v/release/sprigly/tinylane?color=6366F1)](https://github.com/sprigly/tinylane/releases)
 
-**中文** | [English](README.en.md)
+**中文** | [English](README.en.md) | 🤖 [**让 AI 帮你部署（AI 自动部署指南）**](docs/AI-DEPLOY.md)
 
 <br />
 
 <img src="docs/screenshots/preview-1.png" alt="TinyLane 概览、节点与设备管理界面" width="860" />
 
 </div>
+
+> [!TIP]
+> **想让 AI 帮你自动部署到路由器？**  
+> 直接把 **[AI 自动部署指南（`docs/AI-DEPLOY.md`）](docs/AI-DEPLOY.md)** 链接发给 Claude Code、Codex、Cursor、Antigravity、OpenClaw 或 ChatGPT 等具备终端/SSH 能力的 AI 助手即可。文档内置完整的**防锁死安全红线、只读环境体检、官方 Ed25519 验签、最小配置预校验与 5 分钟自动回滚试运行流程**，AI 照着一步步做完并验收交付。
 
 ---
 
@@ -120,6 +124,7 @@
 
 - **系统要求**：OpenWrt 25.12（使用 `apk` 包管理，支持 nftables TProxy）
 - **预编译架构**：目前 Release 仅提供 `linux/arm64`（在小米 AX3000T 上测试），其他架构请按方式二自行编译
+- **🤖 AI 代劳部署**：不想手动敲命令？直接把 **[`docs/AI-DEPLOY.md`](docs/AI-DEPLOY.md)** 发给你的 AI 助手，按内置防断网流程全自动体检、验签、部署并验收。
 
 ### 方式一：下载预编译二进制安装（推荐）
 
@@ -370,7 +375,7 @@ tinylane/
 │   └── patch/                # 对 sing-box 的只读 DNS 应答与拦截日志旁路补丁
 ├── web/                      # 移动端面板源码，assemble.py 拼装后经 gzip 内嵌
 ├── presets/                  # 在线规则集预设清单（rulesets.json，面板按需拉取、零路由器常驻内存）
-├── docs/                     # 发行规范（RELEASING.md）、图标与双语界面预览截图
+├── docs/                     # AI 自动部署指南（AI-DEPLOY.md）、发行规范（RELEASING.md）、图标与双语截图
 ├── files/                    # 路由器配套文件（init / nft / SQM / 访客 Wi‑Fi / safe-apply / LuCI）
 ├── release-sigs/             # 各正式版离线预签名的 SHA256SUMS 与 Ed25519 签名
 ├── test/                     # 集成测试与界面截图脚本

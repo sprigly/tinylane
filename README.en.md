@@ -15,13 +15,17 @@ A **single-binary**, **minimal-RAM-first** transparent proxy and router manager 
 [![License: GPL-3.0](https://img.shields.io/badge/License-GPL--3.0-16A34A)](LICENSE)
 [![GitHub Release](https://img.shields.io/github/v/release/sprigly/tinylane?color=6366F1)](https://github.com/sprigly/tinylane/releases)
 
-[中文](README.md) | **English**
+[中文](README.md) | **English** | 🤖 [**Deploy with AI (`docs/AI-DEPLOY.md`)**](docs/AI-DEPLOY.md)
 
 <br />
 
 <img src="docs/screenshots/preview-1-en.png" alt="TinyLane Overview, Nodes and Devices" width="860" />
 
 </div>
+
+> [!TIP]
+> **Want an AI coding/ops agent to deploy TinyLane for you?**  
+> Hand **[`docs/AI-DEPLOY.md`](docs/AI-DEPLOY.md)** to Claude Code, Codex, Cursor, Antigravity, OpenClaw, or any SSH-capable AI agent. It is a deterministic, zero-lockout deployment runbook covering read-only preflight checks, official Ed25519 signature verification, dry-run config validation, and 5-minute auto-rollback trial activation (`tinylane-safe-apply`).
 
 ---
 
@@ -120,6 +124,7 @@ Running whole-home transparent proxying on a 128–256 MB OpenWrt router almost 
 
 - **OS requirement**: OpenWrt 25.12 (`apk` package manager, nftables TProxy)
 - **Prebuilt target**: `linux/arm64` (tested on Xiaomi AX3000T); build from source for other architectures
+- **🤖 AI-assisted deployment**: Give **[`docs/AI-DEPLOY.md`](docs/AI-DEPLOY.md)** to your AI agent for guided, signature-verified, auto-rollback deployment over SSH.
 
 ### Option 1: Install Prebuilt Binary (Recommended)
 
@@ -370,7 +375,7 @@ tinylane/
 │   └── patch/                # Read-only sing-box DNS answer & ad-block tap patch
 ├── web/                      # Mobile web panel source, bundled & gzipped via assemble.py
 ├── presets/                  # Online rule-set presets catalog (rulesets.json, fetched on demand with zero router RAM)
-├── docs/                     # Release standard (RELEASING.md), logo & bilingual UI screenshots
+├── docs/                     # AI deployment runbook (AI-DEPLOY.md), release standard (RELEASING.md), logo & screenshots
 ├── files/                    # OpenWrt scripts (init / nft / SQM / guest Wi‑Fi / safe-apply / LuCI)
 ├── release-sigs/             # Offline-signed SHA256SUMS & Ed25519 signatures per release
 ├── test/                     # API integration & UI screenshot tests
