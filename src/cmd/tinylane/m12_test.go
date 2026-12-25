@@ -364,6 +364,12 @@ func TestFetchProgressAndBuiltinRuleURLs(t *testing.T) {
 	if calcPct(50, 200) != 25 || calcPct(10, 0) != -1 {
 		t.Fatalf("calcPct unexpected")
 	}
+	if calcPctEst(50, 0, 100) != 50 || calcPctEst(120, 0, 100) != 95 || calcPctEst(50, 200, 100) != 25 {
+		t.Fatalf("calcPctEst unexpected")
+	}
+	if !preferProxyHost("https://raw.githubusercontent.com/a/b") || preferProxyHost("https://testingcf.jsdelivr.net/gh/a/b") {
+		t.Fatalf("preferProxyHost unexpected")
+	}
 	// 验证在线预设清单解析与不安全链接过滤
 	cat, err := parsePresetCatalog([]byte(`{
 		"version":1,"updated":"2026-12-25",

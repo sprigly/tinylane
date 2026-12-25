@@ -9,7 +9,10 @@ function rsJobStageTxt(j){
  const mir=j.mirror_tot>1&&j.mirror_idx>0?` (${j.mirror_idx}/${j.mirror_tot})`:'';
  const via=j.via=='proxy'?' · 代理':'';
  if(j.stage=='queued')return '等待下载…';
- if(j.stage=='downloading')return (j.pct>=0?`下载中 ${j.pct}%`:'下载中…')+mir+via;
+ if(j.stage=='downloading'){
+  if(!j.bytes&&j.pct<0)return '连接中…'+mir+via;
+  return (j.pct>=0?`下载中 ${j.pct}%`:'下载中…')+mir+via;
+ }
  if(j.stage=='verifying')return '校验规则中…';
  if(j.stage=='applying')return '应用生效中…';
  if(j.stage=='done')return '已完成'+(j.count?`（${j.count} 条）`:'');
@@ -25,13 +28,42 @@ function rsJobMeta(j){
  }
  return '';
 }
+function rsJobPct(j){
+ if(!j)return 0;
+ if(j.stage=='done'||j.stage=='error')return 100;
+ if(j.stage=='applying')return 98;
+ if(j.stage=='verifying')return 95;
+ if(j.stage=='queued')return 6;
+ if(j.stage=='downloading'){
+  if(j.pct>=0)return Math.max(10,Math.min(94,j.pct));
+  if(j.bytes>0)return Math.min(92,Math.round(14+78*(1-Math.exp(-j.bytes/65536))));
+  return 10;
+ }
+ return 10;
+}
 function rsJobHTML(j){
  if(!j)return '';
- const on=rsJobOn(j),err=j.stage=='error',ok=j.stage=='done';
- const ind=on&&(j.stage=='queued'||(j.stage=='downloading'&&j.pct<0));
- const w=err||ok||j.stage=='verifying'||j.stage=='applying'?100:j.pct>=0?Math.max(4,j.pct):38;
- const cls=ind?'ind':ok?'ok':err?'bad':'';
- return `<div class="rs-prog"><div class="rs-bar"><i class="${cls}"${ind?'':` style="width:${w}%"`}></i></div><div class="rs-st"><span${err?' style="color:var(--bad)"':ok?' style="color:var(--ok)"':''}>${esc(rsJobStageTxt(j))}</span><span class="mono mut">${esc(rsJobMeta(j))}</span></div></div>`;
+ const err=j.stage=='error',ok=j.stage=='done';
+ const conn=rsJobOn(j)&&(j.stage=='queued'||(j.stage=='downloading'&&!j.bytes&&j.pct<0));
+ const w=rsJobPct(j);
+ const cls=ok?'ok':err?'bad':conn?'conn':'';
+ return `<div class="rs-prog"><div class="rs-bar"><i class="${cls}" style="width:${w}%"></i></div><div class="rs-st"><span${err?' style="color:var(--bad)"':ok?' style="color:var(--ok)"':''}>${esc(rsJobStageTxt(j))}</span><span class="mono mut">${esc(rsJobMeta(j))}</span></div></div>`;
+}
+function updateRSJobEl(el,j){
+ if(!el)return;
+ const show=j&&(rsJobOn(j)||j.stage=='error'||(j.stage=='done'&&Date.now()/1000-(j.done_at||0)<6));
+ if(!show){if(el.innerHTML){el.innerHTML='';delete el.dataset.has}return}
+ const bar=el.querySelector('.rs-bar i'),st=el.querySelector('.rs-st');
+ if(!bar||!st){
+  el.innerHTML=rsJobHTML(j);trNode(el);el.dataset.has='1';return;
+ }
+ const err=j.stage=='error',ok=j.stage=='done';
+ const conn=rsJobOn(j)&&(j.stage=='queued'||(j.stage=='downloading'&&!j.bytes&&j.pct<0));
+ bar.className=ok?'ok':err?'bad':conn?'conn':'';
+ bar.style.width=rsJobPct(j)+'%';
+ const s0=st.children[0],s1=st.children[1];
+ if(s0){s0.style.color=err?'var(--bad)':ok?'var(--ok)':'';s0.textContent=trText(rsJobStageTxt(j))}
+ if(s1){s1.textContent=rsJobMeta(j)}
 }
 let rsPollT=null;
 function syncRSJobs(list){
@@ -51,7 +83,7 @@ function syncRSJobs(list){
    }
   }
  });
- if(anyOn&&!rsPollT)rsPollT=setInterval(pollRSJobs,500);
+ if(anyOn&&!rsPollT)rsPollT=setInterval(pollRSJobs,250);
  else if(!anyOn&&rsPollT){clearInterval(rsPollT);rsPollT=null}
  patchRSJobs();
  if(needReload)loadState();
@@ -61,11 +93,7 @@ async function pollRSJobs(){
  try{const r=await A('/ruleset/jobs');syncRSJobs(r.jobs||[])}catch(e){}
 }
 function patchRSJobs(){
- document.querySelectorAll('[data-rsj]').forEach(el=>{
-  const id=el.dataset.rsj,j=S.rsJobs[id];
-  const h=j&&(rsJobOn(j)||j.stage=='error'||(j.stage=='done'&&Date.now()/1000-(j.done_at||0)<6))?rsJobHTML(j):'';
-  if(el.dataset.h!==h){el.dataset.h=h;el.innerHTML=h;if(h)trNode(el)}
- });
+ document.querySelectorAll('[data-rsj]').forEach(el=>updateRSJobEl(el,S.rsJobs[el.dataset.rsj]));
  document.querySelectorAll('[data-rsbtn]').forEach(b=>{
   const on=rsJobOn(S.rsJobs[b.dataset.rsbtn]);
   b.disabled=on;
@@ -151,18 +179,24 @@ function watchSheetJob(m,jobId,onRetry){
   if(closed||!m.isConnected){S.rsSheetWatch=null;return}
   const j=S.rsJobs[jobId];
   if(!j)return;
-  box.innerHTML=`<div class="rs-sprog">${rsJobHTML(j)}</div>`;trNode(box);
-  if(rsJobOn(j)){
-   btns.innerHTML=`<button class="btn pri" id="rs_bg">转到后台下载</button>`;trNode(btns);
-   btns.querySelector('#rs_bg').onclick=()=>{toast('已转入后台下载，完成后自动生效');close();render()};
-  }else if(j.stage=='done'){
-   btns.innerHTML=`<button class="btn pri" id="rs_done">完成</button>`;trNode(btns);
-   btns.querySelector('#rs_done').onclick=close;
-   setTimeout(()=>{if(!closed&&m.isConnected)close()},650);
-  }else if(j.stage=='error'){
-   btns.innerHTML=`<button class="btn pri" id="rs_re">重试下载</button><button class="btn" id="rs_cl">关闭</button>`;trNode(btns);
-   btns.querySelector('#rs_cl').onclick=close;
-   btns.querySelector('#rs_re').onclick=e=>onRetry&&onRetry(e.target);
+  let wrap=box.querySelector('.rs-sprog');
+  if(!wrap){box.innerHTML='<div class="rs-sprog"></div>';wrap=box.querySelector('.rs-sprog')}
+  updateRSJobEl(wrap,j);
+  const mode=rsJobOn(j)?'on':j.stage;
+  if(btns.dataset.m!==mode){
+   btns.dataset.m=mode;
+   if(mode=='on'){
+    btns.innerHTML=`<button class="btn pri" id="rs_bg">转到后台下载</button>`;trNode(btns);
+    btns.querySelector('#rs_bg').onclick=()=>{toast('已转入后台下载，完成后自动生效');close();render()};
+   }else if(mode=='done'){
+    btns.innerHTML=`<button class="btn pri" id="rs_done">完成</button>`;trNode(btns);
+    btns.querySelector('#rs_done').onclick=close;
+    setTimeout(()=>{if(!closed&&m.isConnected)close()},650);
+   }else if(mode=='error'){
+    btns.innerHTML=`<button class="btn pri" id="rs_re">重试下载</button><button class="btn" id="rs_cl">关闭</button>`;trNode(btns);
+    btns.querySelector('#rs_cl').onclick=close;
+    btns.querySelector('#rs_re').onclick=e=>onRetry&&onRetry(e.target);
+   }
   }
  };
  S.rsSheetWatch=draw;
@@ -247,7 +281,7 @@ ${i>=0?`<div class="set"><div>启用</div><div class="sw sm ${r.disabled?'':'on'
     const lbl=res.from=='online'||res.from=='cache'?`在线库 · ${res.presets.length} 项`:res.from=='stale'?`离线缓存 · ${res.presets.length} 项`:`内置兜底 · ${res.presets.length} 项`;
     drawPresets(res.presets,lbl);
     if(force&&res.from=='online')toast(`✓ 已同步在线规则集预设（${res.presets.length} 项）`);
-    else if(force&&res.err)toast('⚠ 在线预设同步失败，已使用本地缓存',1);
+    else if(force&&res.err)toast(`⚠ 在线同步失败：${res.err}`,1);
    };
    drawPresets(presets,initCache?`在线库 · ${presets.length} 项`:'在线同步中…');
    if(refBtn)refBtn.onclick=()=>syncOnline(true);

@@ -21,24 +21,53 @@ func httpClientDirect(dnsServer string) *http.Client {
 	resolver := &net.Resolver{
 		PreferGo: true,
 		Dial: func(ctx context.Context, network, _ string) (net.Conn, error) {
-			d := net.Dialer{Timeout: 5 * time.Second}
+			d := net.Dialer{Timeout: 4 * time.Second}
 			return d.DialContext(ctx, "udp", net.JoinHostPort(dnsServer, "53"))
 		},
 	}
-	dialer := &net.Dialer{Timeout: 10 * time.Second, Resolver: resolver}
+	dialer := &net.Dialer{Timeout: 6 * time.Second, Resolver: resolver}
 	tr := &http.Transport{
-		DialContext:         func(ctx context.Context, n, a string) (net.Conn, error) { return dialer.DialContext(ctx, "tcp4", a) },
-		TLSHandshakeTimeout: 10 * time.Second,
-		Proxy:               nil,
-		DisableKeepAlives:   true,
+		DialContext:           func(ctx context.Context, n, a string) (net.Conn, error) { return dialer.DialContext(ctx, "tcp4", a) },
+		TLSHandshakeTimeout:   8 * time.Second,
+		ResponseHeaderTimeout: 10 * time.Second,
+		Proxy:                 nil,
+		DisableKeepAlives:     true,
+		DisableCompression:    true,
 	}
-	return &http.Client{Transport: tr, Timeout: 90 * time.Second}
+	return &http.Client{Transport: tr, Timeout: 60 * time.Second}
+}
+
+func httpClientProxy(mixedListen string) (*http.Client, error) {
+	px, err := url.Parse("http://" + mixedListen)
+	if err != nil {
+		return nil, err
+	}
+	dialer := &net.Dialer{Timeout: 6 * time.Second}
+	tr := &http.Transport{
+		DialContext:           dialer.DialContext,
+		TLSHandshakeTimeout:   8 * time.Second,
+		ResponseHeaderTimeout: 12 * time.Second,
+		Proxy:                 http.ProxyURL(px),
+		DisableKeepAlives:     true,
+		DisableCompression:    true,
+	}
+	return &http.Client{Transport: tr, Timeout: 60 * time.Second}, nil
+}
+
+// preferProxyHost：国内直连普遍受阻的 GitHub 源在代理可用时优先走代理，避免直连白等 6–10 秒超时。
+func preferProxyHost(rawURL string) bool {
+	pu, err := url.Parse(rawURL)
+	if err != nil {
+		return false
+	}
+	h := strings.ToLower(pu.Hostname())
+	return h == "raw.githubusercontent.com" || h == "github.com" || h == "objects.githubusercontent.com" || h == "gist.githubusercontent.com"
 }
 
 // srs 文件头：魔数 "SRS"
 func validSRS(b []byte) bool { return len(b) > 16 && bytes.HasPrefix(b, []byte("SRS")) }
 
-// fetchProgress：流式下载并节流回报进度（每 ~120ms），避免大规则集阻塞卡死感。
+// fetchProgress：流式下载并节流回报进度（每 ~50ms），显式请求 identity 保留真实 Content-Length。
 func fetchProgress(ctx context.Context, cl *http.Client, u, ua string, maxBytes int64, onProg func(got, total, speed int64)) ([]byte, error) {
 	if ctx == nil {
 		ctx = context.Background()
@@ -50,6 +79,7 @@ func fetchProgress(ctx context.Context, cl *http.Client, u, ua string, maxBytes 
 	if ua != "" {
 		req.Header.Set("User-Agent", ua)
 	}
+	req.Header.Set("Accept-Encoding", "identity")
 	resp, err := cl.Do(req)
 	if err != nil {
 		return nil, err
@@ -72,7 +102,7 @@ func fetchProgress(ctx context.Context, cl *http.Client, u, ua string, maxBytes 
 	if total > 0 && total <= maxBytes {
 		buf.Grow(int(total))
 	}
-	chunk := make([]byte, 16<<10)
+	chunk := make([]byte, 4<<10)
 	start := time.Now()
 	lastEmit := start
 	var got int64
@@ -84,10 +114,10 @@ func fetchProgress(ctx context.Context, cl *http.Client, u, ua string, maxBytes 
 				return nil, fmt.Errorf("文件超过上限 %.0f MB", float64(maxBytes)/(1<<20))
 			}
 			buf.Write(chunk[:n])
-			if onProg != nil && time.Since(lastEmit) >= 120*time.Millisecond {
+			if onProg != nil && time.Since(lastEmit) >= 50*time.Millisecond {
 				el := time.Since(start).Seconds()
 				var spd int64
-				if el > 0.02 {
+				if el > 0.01 {
 					spd = int64(float64(got) / el)
 				}
 				onProg(got, total, spd)
@@ -104,7 +134,7 @@ func fetchProgress(ctx context.Context, cl *http.Client, u, ua string, maxBytes 
 	if onProg != nil {
 		el := time.Since(start).Seconds()
 		var spd int64
-		if el > 0.02 {
+		if el > 0.01 {
 			spd = int64(float64(got) / el)
 		}
 		if total == 0 {
@@ -115,7 +145,7 @@ func fetchProgress(ctx context.Context, cl *http.Client, u, ua string, maxBytes 
 	return buf.Bytes(), nil
 }
 
-// fetchURLProgress：优先直连下载，失败时如内核本地代理可用则自动经代理重试，并透传下载进度。
+// fetchURLProgress：按域名智能选择路径（GitHub 源优先代理失败退直连；CDN 镜像优先直连失败退代理）并实时透传进度。
 func fetchURLProgress(ctx context.Context, c *Config, u, ua string, maxBytes int64, onProg func(via string, got, total, speed int64)) ([]byte, error) {
 	dnsIP := "223.5.5.5"
 	if c != nil && len(c.DNS.CN) > 0 && net.ParseIP(c.DNS.CN[0]) != nil {
@@ -127,23 +157,41 @@ func fetchURLProgress(ctx context.Context, c *Config, u, ua string, maxBytes int
 		}
 		return func(got, total, speed int64) { onProg(via, got, total, speed) }
 	}
-	data, err := fetchProgress(ctx, httpClientDirect(dnsIP), u, ua, maxBytes, wrap("direct"))
-	if err == nil {
-		return data, nil
+	hasProxy := c != nil && c.Enabled && c.MixedListen != ""
+	var order []string
+	if hasProxy && preferProxyHost(u) {
+		order = []string{"proxy", "direct"}
+	} else if hasProxy {
+		order = []string{"direct", "proxy"}
+	} else {
+		order = []string{"direct"}
 	}
-	if ctx != nil && ctx.Err() != nil {
-		return nil, err
-	}
-	if c != nil && c.MixedListen != "" {
-		px, perr := url.Parse("http://" + c.MixedListen)
-		if perr == nil {
-			hc := &http.Client{Timeout: 90 * time.Second, Transport: &http.Transport{Proxy: http.ProxyURL(px), DisableKeepAlives: true}}
-			if d2, err2 := fetchProgress(ctx, hc, u, ua, maxBytes, wrap("proxy")); err2 == nil {
-				return d2, nil
-			}
+	var lastErr error
+	for _, via := range order {
+		if ctx != nil && ctx.Err() != nil {
+			break
 		}
+		var cl *http.Client
+		if via == "proxy" {
+			var perr error
+			cl, perr = httpClientProxy(c.MixedListen)
+			if perr != nil {
+				lastErr = perr
+				continue
+			}
+		} else {
+			cl = httpClientDirect(dnsIP)
+		}
+		if onProg != nil {
+			onProg(via, 0, 0, 0)
+		}
+		data, err := fetchProgress(ctx, cl, u, ua, maxBytes, wrap(via))
+		if err == nil {
+			return data, nil
+		}
+		lastErr = err
 	}
-	return nil, err
+	return nil, lastErr
 }
 
 func updateOneBuiltinRule(ctx context.Context, c *Config, file string, onTry func(idx, tot int, u string), onProg func(via string, got, total, speed int64), onVerify func()) (rsStat, string, error) {

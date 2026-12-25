@@ -5,6 +5,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"crypto/rand"
 	"crypto/sha1"
 	"encoding/hex"
@@ -169,9 +170,17 @@ func (m *RuleSetManager) DropJob(id string) {
 
 // ---------------- 在线规则集预设目录（按需拉取，零常驻内存） ----------------
 
+// 国内优先走 jsDelivr 加速镜像（实测直连 ~0.2s），再兜底 GitHub raw
 var defaultPresetCatalogURLs = []string{
-	"https://raw.githubusercontent.com/sprigly/tinylane/main/presets/rulesets.json",
 	"https://testingcf.jsdelivr.net/gh/sprigly/tinylane@main/presets/rulesets.json",
+	"https://fastly.jsdelivr.net/gh/sprigly/tinylane@main/presets/rulesets.json",
+	"https://raw.githubusercontent.com/sprigly/tinylane/main/presets/rulesets.json",
+}
+
+var prereleasePresetCatalogURLs = []string{
+	"https://testingcf.jsdelivr.net/gh/sprigly/tinylane@develop/presets/rulesets.json",
+	"https://fastly.jsdelivr.net/gh/sprigly/tinylane@develop/presets/rulesets.json",
+	"https://raw.githubusercontent.com/sprigly/tinylane/develop/presets/rulesets.json",
 }
 
 type RSPresetItem struct {
@@ -237,23 +246,23 @@ func parsePresetCatalog(data []byte) (RSPresetCatalog, error) {
 	return cat, nil
 }
 
-// fetchOnlinePresets：按需从 GitHub / jsDelivr 拉取最新规则集预设清单（上限 64 KB，不常驻路由器内存）。
+// fetchOnlinePresets：按需从 jsDelivr / GitHub 拉取最新规则集预设清单（上限 64 KB，单源限时 8s，不常驻路由器内存）。
 func (m *RuleSetManager) fetchOnlinePresets(urls []string) (RSPresetCatalog, string, error) {
 	if len(urls) == 0 {
-		urls = append([]string{}, defaultPresetCatalogURLs...)
 		if strings.Contains(tlVersion, "-") {
-			// 仅预发布测试版在 main 尚未合入 presets/rulesets.json 时回落拉取 develop，正式版只认 main
-			urls = append(urls,
-				"https://raw.githubusercontent.com/sprigly/tinylane/develop/presets/rulesets.json",
-				"https://testingcf.jsdelivr.net/gh/sprigly/tinylane@develop/presets/rulesets.json",
-			)
+			// 预发布测试版优先尝试 develop 加速源，再回落 main；正式版只认 main
+			urls = append(append([]string{}, prereleasePresetCatalogURLs...), defaultPresetCatalogURLs...)
+		} else {
+			urls = append([]string{}, defaultPresetCatalogURLs...)
 		}
 	}
 	c := m.d.conf()
-	ctx := m.d.baseCtx()
+	baseCtx := m.d.baseCtx()
 	var lastErr error
 	for _, u := range urls {
-		data, err := fetchURLProgress(ctx, c, u, "tinylane/"+tlVersion, 64<<10, nil)
+		uctx, cancel := context.WithTimeout(baseCtx, 8*time.Second)
+		data, err := fetchURLProgress(uctx, c, u, "tinylane/"+tlVersion, 64<<10, nil)
+		cancel()
 		if err != nil {
 			lastErr = err
 			continue
@@ -269,6 +278,25 @@ func (m *RuleSetManager) fetchOnlinePresets(urls []string) (RSPresetCatalog, str
 		lastErr = fmt.Errorf("未配置在线预设地址")
 	}
 	return RSPresetCatalog{}, "", lastErr
+}
+
+// calcPctEst：当服务端未提供 Content-Length（如 Cloudflare HTTP/2 分块传输）时，
+// 若已知本地旧文件体积 estTotal，则按真实已收字节推算进度（上限 95%，完成后置 100%）。
+func calcPctEst(got, total, estTotal int64) int {
+	if total > 0 {
+		return calcPct(got, total)
+	}
+	if estTotal > 0 && got > 0 {
+		p := int(got * 100 / estTotal)
+		if p < 1 {
+			p = 1
+		}
+		if p > 95 {
+			p = 95
+		}
+		return p
+	}
+	return -1
 }
 
 func (m *RuleSetManager) setJob(id string, fn func(*RSJob)) {
@@ -324,6 +352,10 @@ func (m *RuleSetManager) runCustomJob(name, id string) {
 		m.setJob(id, func(j *RSJob) { j.Stage = "error"; j.Error = "规则集已被删除"; j.DoneAt = time.Now().Unix() })
 		return
 	}
+	var estTotal int64
+	if fi, serr := os.Stat(customRSPath(c, r)); serr == nil && fi.Size() > 0 {
+		estTotal = fi.Size()
+	}
 	m.setJob(id, func(j *RSJob) { j.Stage = "downloading"; j.URL = r.URL; j.Bytes = 0; j.Total = 0; j.Pct = -1; j.SpeedBPS = 0 })
 	ctx := m.d.baseCtx()
 	data, err := fetchURLProgress(ctx, c, r.URL, "tinylane/"+tlVersion, 4<<20, func(via string, got, total, speed int64) {
@@ -332,7 +364,7 @@ func (m *RuleSetManager) runCustomJob(name, id string) {
 			j.Via = via
 			j.Bytes = got
 			j.Total = total
-			j.Pct = calcPct(got, total)
+			j.Pct = calcPctEst(got, total, estTotal)
 			j.SpeedBPS = speed
 		})
 	})
@@ -403,6 +435,10 @@ func (m *RuleSetManager) runBuiltinJobs(files []string) {
 	okStats := map[string]rsStat{}
 	for _, f := range files {
 		id := "builtin:" + f
+		var estTotal int64
+		if fi, serr := os.Stat(filepath.Join(c.RuleSets.Dir, f)); serr == nil && fi.Size() > 0 {
+			estTotal = fi.Size()
+		}
 		st, used, err := updateOneBuiltinRule(ctx, c, f,
 			func(idx, tot int, u string) {
 				m.setJob(id, func(j *RSJob) {
@@ -422,7 +458,7 @@ func (m *RuleSetManager) runBuiltinJobs(files []string) {
 					j.Via = via
 					j.Bytes = got
 					j.Total = total
-					j.Pct = calcPct(got, total)
+					j.Pct = calcPctEst(got, total, estTotal)
 					j.SpeedBPS = speed
 				})
 			},

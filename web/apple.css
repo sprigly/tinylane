@@ -153,8 +153,8 @@ h3{font-size:15.5px;font-weight:600;letter-spacing:-.25px;margin:0 0 10px;displa
 .rs-bar{height:5px;border-radius:99px;background:var(--surf);overflow:hidden;position:relative}
 .rs-bar i{display:block;height:100%;border-radius:99px;background:var(--acc);transition:width .25s ease}
 .rs-bar i.ok{background:var(--ok)}.rs-bar i.bad{background:var(--bad)}
-.rs-bar i.ind{width:38%;position:absolute;left:0;animation:rsind 1.2s ease-in-out infinite}
-@keyframes rsind{0%{transform:translateX(-110%)}100%{transform:translateX(280%)}}
+.rs-bar i.conn{animation:rsconn 1.1s ease-in-out infinite}
+@keyframes rsconn{0%,100%{opacity:.45}50%{opacity:1}}
 .rs-st{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:5px;font-size:11.5px;color:var(--fg2);flex-wrap:wrap}
 .rs-st>span:first-child{white-space:nowrap}
 .rs-st .mono{font-variant-numeric:tabular-nums;white-space:nowrap}

@@ -356,7 +356,7 @@ const trText=s=>{
   .replace(/规则分流/g,'Rule').replace(/全局代理/g,'Global').replace(/全局直连/g,'Direct')
   .replace(/已解锁/g,'Unlocked').replace(/未解锁/g,'Blocked').replace(/仅自制剧/g,'Originals').replace(/需验证码/g,'CAPTCHA').replace(/送中/g,'CN Redirect')
   .replace(/上次\s*/g,'Last ').replace(/从未/g,'Never').replace(/每周/g,'Weekly').replace(/每天/g,'Daily').replace(/每月/g,'Monthly').replace(/仅手动/g,'Manual').replace(/每小时/g,'Hourly')
-  .replace(/（共\s*(\d+)\s*个源）/g,'($1 mirrors)').replace(/·\s*代理/g,'· proxy').replace(/下载中…/g,'Downloading…')
+  .replace(/（共\s*(\d+)\s*个源）/g,'($1 mirrors)').replace(/·\s*代理/g,'· proxy').replace(/下载中…/g,'Downloading…').replace(/连接中…/g,'Connecting…').replace(/⚠ 在线同步失败：/g,'⚠ Sync failed: ')
   .replace(/含「([^」]+)」/g,'+$1').replace(/排「([^」]+)」/g,'-$1')
   .replace(/(\d+)\s*项/g,'$1').replace(/(\d+)\s*条/g,'$1').replace(/(\d+)\s*个/g,'$1');
  return m[1]+out+m[3];
