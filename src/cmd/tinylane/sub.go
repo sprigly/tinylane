@@ -109,7 +109,7 @@ func importSingBoxJSON(data []byte) ([]Node, []string, error) {
 	for _, ob := range doc.Outbounds {
 		t, _ := ob["type"].(string)
 		switch t {
-		case "hysteria2", "vless", "vmess", "trojan", "shadowsocks", "tuic", "anytls":
+		case "hysteria2", "vless", "vmess", "trojan", "shadowsocks", "tuic", "anytls", "socks", "http":
 		case "direct", "block", "dns", "selector", "urltest":
 			continue
 		default:
@@ -168,6 +168,9 @@ func linkToClash(link string) (map[string]any, error) {
 	pass := u.User.Username()
 	if pw, ok := u.User.Password(); ok {
 		pass += ":" + pw
+	}
+	if dt := q.Get("detour"); dt != "" {
+		p["detour"] = dt
 	}
 	if v := q.Get("sni"); v != "" {
 		p["sni"] = v
@@ -266,6 +269,32 @@ func linkToClash(link string) (map[string]any, error) {
 		}
 		if m := q.Get("udp_relay_mode"); m != "" {
 			p["udp-relay-mode"] = m
+		}
+	case "socks5", "socks":
+		p["type"] = "socks5"
+		un := u.User.Username()
+		pw, hasPW := u.User.Password()
+		if un != "" && !hasPW {
+			// Shadowrocket 格式：socks://base64(user:pass)@host:port
+			if raw, derr := b64any(un); derr == nil {
+				if uu, pp, ok := strings.Cut(string(raw), ":"); ok {
+					un, pw = uu, pp
+				}
+			}
+		}
+		if un != "" {
+			p["username"] = un
+		}
+		if pw != "" {
+			p["password"] = pw
+		}
+	case "http", "https":
+		p["type"] = scheme
+		if un := u.User.Username(); un != "" {
+			p["username"] = un
+		}
+		if pw, ok := u.User.Password(); ok && pw != "" {
+			p["password"] = pw
 		}
 	default:
 		return nil, unsupportedScheme(scheme)
@@ -858,6 +887,9 @@ func mergeSub(old []Node, imported []Node, own func(Node) bool, subName string) 
 		}
 		if p, ok := prev[n.Name]; ok {
 			n.MTUFix = p.MTUFix
+			if n.Detour() == "" && p.Detour() != "" && n.Outbound != nil {
+				n.Outbound["detour"] = p.Detour()
+			}
 		}
 		out = append(out, n)
 	}

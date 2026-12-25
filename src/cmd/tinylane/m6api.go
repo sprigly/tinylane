@@ -5,6 +5,7 @@ import (
 	"flag"
 	"fmt"
 	"net/http"
+	"net/url"
 	"os"
 	"strconv"
 	"strings"
@@ -66,6 +67,13 @@ func (p *Panel) routesM6() map[string]handler {
 				return nil, err
 			}
 			if urlChanged && !x.Disabled {
+				if getb(in, "async") {
+					job, err := d.rsm.StartCustom(x.Name)
+					if err != nil {
+						return map[string]any{"ok": true, "warn": "已保存，但启动下载失败：" + err.Error()}, nil
+					}
+					return map[string]any{"ok": true, "async": true, "job": job}, nil
+				}
 				rs, err := d.rsm.Update(x.Name)
 				if err != nil {
 					return map[string]any{"ok": true, "warn": "已保存，但下载失败：" + err.Error(), "rs": rs}, nil
@@ -73,6 +81,105 @@ func (p *Panel) routesM6() map[string]handler {
 				return map[string]any{"ok": true, "rs": rs}, nil
 			}
 			return nil, nil
+		},
+		"GET /ruleset/jobs": func(r *http.Request, _ map[string]json.RawMessage) (any, error) {
+			jobs := d.rsm.Snapshot()
+			if jobs == nil {
+				jobs = []RSJob{}
+			}
+			return map[string]any{"jobs": jobs}, nil
+		},
+		"GET /ruleset/presets": func(r *http.Request, _ map[string]json.RawMessage) (any, error) {
+			cat, src, err := d.rsm.fetchOnlinePresets(nil)
+			if err != nil {
+				return map[string]any{"source": "offline", "error": err.Error()}, nil
+			}
+			return map[string]any{
+				"source":  "online",
+				"url":     src,
+				"updated": cat.Updated,
+				"builtin": cat.Builtin,
+				"presets": cat.Presets,
+			}, nil
+		},
+		"POST /rulesets/builtin/save": func(r *http.Request, in map[string]json.RawMessage) (any, error) {
+			file := gets(in, "file")
+			var key string
+			switch file {
+			case "geosite-cn.srs":
+				key = "geosite_cn_urls"
+			case "geoip-cn.srs":
+				key = "geoip_cn_urls"
+			default:
+				return nil, fmt.Errorf("只能修改 geosite-cn.srs 或 geoip-cn.srs")
+			}
+			var rawURLs []string
+			if v, ok := in["urls"]; ok {
+				if err := json.Unmarshal(v, &rawURLs); err != nil {
+					return nil, fmt.Errorf("链接格式无效")
+				}
+			}
+			var urls []string
+			seen := map[string]bool{}
+			for _, u := range rawURLs {
+				u = strings.TrimSpace(u)
+				if u == "" {
+					continue
+				}
+				pu, err := url.Parse(u)
+				if err != nil || (pu.Scheme != "http" && pu.Scheme != "https") || pu.Host == "" {
+					return nil, fmt.Errorf("无效链接：%s", u)
+				}
+				if !seen[u] {
+					seen[u] = true
+					urls = append(urls, u)
+				}
+			}
+			if len(urls) > 10 {
+				return nil, fmt.Errorf("最多配置 10 个备用链接")
+			}
+			hasDays := false
+			days := 0
+			if _, ok := in["update_days"]; ok {
+				days = geti(in, "update_days")
+				if days != -1 && days != 1 && days != 7 && days != 30 {
+					return nil, fmt.Errorf("更新周期仅支持每天(1)、每周(7)、每月(30)或仅手动(-1)")
+				}
+				hasDays = true
+			}
+			defs := builtinRSDefaults(file)
+			useDef := len(urls) == 0 || sameURLList(urls, defs)
+			err := d.applyEdit(applyOpts{metaOnly: true, desc: "内置规则集「" + file + "」在线源已保存"}, func(m map[string]any) error {
+				rs, _ := m["rulesets"].(map[string]any)
+				if rs == nil {
+					rs = map[string]any{}
+					m["rulesets"] = rs
+				}
+				if useDef {
+					delete(rs, key)
+				} else {
+					rs[key] = urls
+				}
+				if hasDays {
+					rs["update_days"] = days
+				}
+				return nil
+			})
+			if err != nil && err != errNoChange {
+				return nil, err
+			}
+			if getb(in, "download") {
+				jobs, err := d.rsm.StartBuiltin(file)
+				if err != nil {
+					return nil, err
+				}
+				var job RSJob
+				if len(jobs) > 0 {
+					job = jobs[0]
+				}
+				return map[string]any{"ok": true, "async": true, "job": job}, nil
+			}
+			return map[string]any{"ok": true}, nil
 		},
 		"POST /ruleset/delete": func(r *http.Request, in map[string]json.RawMessage) (any, error) {
 			name := gets(in, "name")
@@ -102,10 +209,21 @@ func (p *Panel) routesM6() map[string]handler {
 				return nil, err
 			}
 			os.Remove(path)
+			if d.rsm != nil {
+				d.rsm.DropJob("custom:" + name)
+			}
 			return nil, nil
 		},
 		"POST /ruleset/update": func(r *http.Request, in map[string]json.RawMessage) (any, error) {
-			rs, err := d.rsm.Update(gets(in, "name"))
+			name := gets(in, "name")
+			if getb(in, "async") {
+				job, err := d.rsm.StartCustom(name)
+				if err != nil {
+					return nil, err
+				}
+				return map[string]any{"ok": true, "async": true, "job": job}, nil
+			}
+			rs, err := d.rsm.Update(name)
 			if err != nil {
 				return nil, err
 			}
@@ -135,6 +253,28 @@ func (p *Panel) routesM6() map[string]handler {
 				}
 				m["rule_sets"] = out
 				return nil
+			})
+		},
+		"POST /ruleset/toggle": func(r *http.Request, in map[string]json.RawMessage) (any, error) {
+			name, dis := strings.TrimSpace(gets(in, "name")), getb(in, "disabled")
+			desc := fmt.Sprintf("规则集「%s」已启用", name)
+			if dis {
+				desc = fmt.Sprintf("规则集「%s」已停用", name)
+			}
+			return nil, d.applyEdit(applyOpts{desc: desc}, func(m map[string]any) error {
+				list, _ := m["rule_sets"].([]any)
+				for _, e := range list {
+					o, _ := e.(map[string]any)
+					if o != nil && o["name"] == name {
+						if dis {
+							o["disabled"] = true
+						} else {
+							delete(o, "disabled")
+						}
+						return nil
+					}
+				}
+				return fmt.Errorf("没有规则集 %q", name)
 			})
 		},
 		// ---- 导入 ----

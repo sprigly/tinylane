@@ -64,10 +64,13 @@ type Config struct {
 	Rules   []Rule   `json:"rules"`
 
 	DNS struct {
-		CN       []string `json:"cn"`      // 223.5.5.5
-		Foreign  []string `json:"foreign"` // https://1.1.1.1/dns-query（经 foreign_detour）
-		Detour   string   `json:"foreign_detour"`
-		Fallback []string `json:"fallback"` // tinylane 停止后 dnsmasq 改回的上游
+		CN            []string          `json:"cn"`      // 223.5.5.5
+		Foreign       []string          `json:"foreign"` // https://1.1.1.1/dns-query（经 foreign_detour）
+		Detour        string            `json:"foreign_detour"`
+		Fallback      []string          `json:"fallback"`                 // tinylane 停止后 dnsmasq 改回的上游
+		Optimistic    *bool             `json:"optimistic,omitempty"`     // DNS 乐观缓存（默认开，TTL 过期 0ms 返回并后台异步刷新）
+		CacheCapacity int               `json:"cache_capacity,omitempty"` // DNS 缓存条数上限（默认 2048，-1 不限）
+		Hosts         map[string]string `json:"hosts,omitempty"`          // 自定义静态 Hosts（域名 -> IP，多个 IP 用逗号/空格分隔）
 	} `json:"dns"`
 
 	RuleSets struct {
@@ -116,6 +119,53 @@ type Config struct {
 }
 
 func (c *Config) egressAuto() bool { return c.EgressProbe == nil || *c.EgressProbe }
+
+var defaultGeositeCNURLs = []string{
+	"https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-cn.srs",
+	"https://testingcf.jsdelivr.net/gh/SagerNet/sing-geosite@rule-set/geosite-cn.srs",
+	"https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/cn.srs",
+}
+
+var defaultGeoipCNURLs = []string{
+	"https://raw.githubusercontent.com/SagerNet/sing-geoip/rule-set/geoip-cn.srs",
+	"https://testingcf.jsdelivr.net/gh/SagerNet/sing-geoip@rule-set/geoip-cn.srs",
+	"https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geoip/cn.srs",
+}
+
+func builtinRSDefaults(file string) []string {
+	if file == "geoip-cn.srs" {
+		return append([]string{}, defaultGeoipCNURLs...)
+	}
+	return append([]string{}, defaultGeositeCNURLs...)
+}
+
+func builtinRSURLs(c *Config, file string) []string {
+	if c == nil {
+		return builtinRSDefaults(file)
+	}
+	if file == "geoip-cn.srs" {
+		if len(c.RuleSets.GeoipCN) > 0 {
+			return append([]string{}, c.RuleSets.GeoipCN...)
+		}
+		return builtinRSDefaults(file)
+	}
+	if len(c.RuleSets.GeositeCN) > 0 {
+		return append([]string{}, c.RuleSets.GeositeCN...)
+	}
+	return builtinRSDefaults(file)
+}
+
+func sameURLList(a, b []string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if strings.TrimSpace(a[i]) != strings.TrimSpace(b[i]) {
+			return false
+		}
+	}
+	return true
+}
 
 type GuestWifi struct {
 	Enabled bool   `json:"enabled"`
@@ -246,6 +296,41 @@ func (n Node) mtuFix() bool { return n.MTUFix == nil || *n.MTUFix }
 
 func (n Node) Type() string { s, _ := n.Outbound["type"].(string); return s }
 
+func (n Node) Detour() string { s, _ := n.Outbound["detour"].(string); return strings.TrimSpace(s) }
+
+func (c *Config) dnsOptimistic() bool { return c.DNS.Optimistic == nil || *c.DNS.Optimistic }
+
+// parseDNSHosts：校验并规范化自定义静态 Hosts（域名小写 -> []IP 字符串）。
+func parseDNSHosts(raw map[string]string) (map[string][]string, error) {
+	if len(raw) == 0 {
+		return nil, nil
+	}
+	out := map[string][]string{}
+	for k, v := range raw {
+		dom := strings.ToLower(strings.TrimSuffix(strings.TrimSpace(k), "."))
+		if dom == "" || len(dom) > 253 || strings.ContainsAny(dom, " \t\r\n/\\") {
+			return nil, fmt.Errorf("自定义 Hosts 域名无效：%q", k)
+		}
+		var ips []string
+		for _, tok := range strings.FieldsFunc(v, func(r rune) bool { return r == ',' || r == ' ' || r == '\t' || r == ';' }) {
+			tok = strings.TrimSpace(tok)
+			if tok == "" {
+				continue
+			}
+			a, err := netip.ParseAddr(tok)
+			if err != nil {
+				return nil, fmt.Errorf("自定义 Hosts %q 的 IP 无效：%q", dom, tok)
+			}
+			ips = append(ips, a.String())
+		}
+		if len(ips) == 0 {
+			return nil, fmt.Errorf("自定义 Hosts %q 未填写有效 IP", dom)
+		}
+		out[dom] = ips
+	}
+	return out, nil
+}
+
 type Group struct {
 	Name    string   `json:"name"`
 	Label   string   `json:"label,omitempty"` // 面板显示名（只影响显示；name 是内核里的组 tag，规则/设备都按 name 引用）
@@ -371,20 +456,13 @@ func (c *Config) applyDefaults() {
 	if len(c.DNS.Fallback) == 0 {
 		c.DNS.Fallback = []string{"223.5.5.5", "119.29.29.29"}
 	}
+	defi(&c.DNS.CacheCapacity, 2048)
 	def(&c.RuleSets.Dir, "/etc/tinylane/ruleset")
 	if len(c.RuleSets.GeositeCN) == 0 {
-		c.RuleSets.GeositeCN = []string{
-			"https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-cn.srs",
-			"https://testingcf.jsdelivr.net/gh/SagerNet/sing-geosite@rule-set/geosite-cn.srs",
-			"https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/cn.srs",
-		}
+		c.RuleSets.GeositeCN = append([]string{}, defaultGeositeCNURLs...)
 	}
 	if len(c.RuleSets.GeoipCN) == 0 {
-		c.RuleSets.GeoipCN = []string{
-			"https://raw.githubusercontent.com/SagerNet/sing-geoip/rule-set/geoip-cn.srs",
-			"https://testingcf.jsdelivr.net/gh/SagerNet/sing-geoip@rule-set/geoip-cn.srs",
-			"https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geoip/cn.srs",
-		}
+		c.RuleSets.GeoipCN = append([]string{}, defaultGeoipCNURLs...)
 	}
 	defi(&c.RuleSets.UpdateDays, 7)
 	defi(&c.HY2MTUFix.InitialPacketSize, 1200)
@@ -558,6 +636,17 @@ func (c *Config) validate() error {
 			}
 		}
 	}
+	if _, err := parseDNSHosts(c.DNS.Hosts); err != nil {
+		return err
+	}
+	if err := validateDetours(c, names); err != nil {
+		return err
+	}
+	for _, u := range append(append([]string{}, c.RuleSets.GeositeCN...), c.RuleSets.GeoipCN...) {
+		if !(strings.HasPrefix(u, "https://") || strings.HasPrefix(u, "http://")) {
+			return fmt.Errorf("内置规则集 URL 无效：%q", u)
+		}
+	}
 	rsNames := map[string]bool{}
 	for _, r := range c.CustomRuleSets {
 		if r.Name == "" || len(r.Name) > 40 || strings.ContainsAny(r.Name, "/\\\"") {
@@ -608,6 +697,67 @@ func (c *Config) validate() error {
 	for _, m := range append(append([]string{}, c.Guest.MACs...), c.Blacklist.MACs...) {
 		if !isMAC(m) {
 			return fmt.Errorf("MAC 无效：%q", m)
+		}
+	}
+	return nil
+}
+
+// validateDetours：检查链式代理（outbound.detour）引用是否存在且不形成死循环（含经过策略组形成的循环）。
+func validateDetours(c *Config, names map[string]bool) error {
+	nMap := map[string]Node{}
+	for _, n := range c.Nodes {
+		nMap[n.Name] = n
+	}
+	gEff := map[string][]string{}
+	for _, g := range c.Groups {
+		if len(c.eff[g.Name]) > 0 {
+			gEff[g.Name] = c.eff[g.Name]
+		} else {
+			gEff[g.Name] = g.Members
+		}
+	}
+	for _, n := range c.Nodes {
+		dt := n.Detour()
+		if dt == "" {
+			continue
+		}
+		if dt == n.Name {
+			return fmt.Errorf("节点 %q 不能把自己设为前置链式代理", n.Name)
+		}
+		if dt == "direct" || dt == "block" {
+			return fmt.Errorf("节点 %q 的前置链式代理不能是 %q", n.Name, dt)
+		}
+		if !names[dt] {
+			return fmt.Errorf("节点 %q 的前置链式代理 %q 不存在", n.Name, dt)
+		}
+		vis := map[string]int{} // 1=visiting, 2=done
+		var dfs func(tag string) error
+		dfs = func(tag string) error {
+			if vis[tag] == 1 {
+				return fmt.Errorf("链式代理存在循环引用（涉及 %q）", tag)
+			}
+			if vis[tag] == 2 {
+				return nil
+			}
+			vis[tag] = 1
+			if nd, ok := nMap[tag]; ok {
+				if nxt := nd.Detour(); nxt != "" {
+					if err := dfs(nxt); err != nil {
+						return err
+					}
+				}
+			} else if mems, ok := gEff[tag]; ok {
+				for _, m := range mems {
+					if err := dfs(m); err != nil {
+						return err
+					}
+				}
+			}
+			vis[tag] = 2
+			return nil
+		}
+		if err := dfs(n.Name); err != nil {
+			return err
 		}
 	}
 	return nil

@@ -1,6 +1,8 @@
 package main
 
 import (
+	"bytes"
+	"context"
 	"crypto/ed25519"
 	"encoding/base64"
 	"encoding/json"
@@ -11,6 +13,9 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/sagernet/sing-box/common/srs"
+	"github.com/sagernet/sing-box/option"
 )
 
 func TestParseSubUserinfo(t *testing.T) {
@@ -238,5 +243,201 @@ func TestUnlockRegionParsers(t *testing.T) {
 	}
 	if got := withReg("已解锁", "TW"); got != "已解锁 · TW" {
 		t.Fatalf("unexpected withReg: %q", got)
+	}
+}
+
+func TestDiagnoseRuleSetMatching(t *testing.T) {
+	dir := t.TempDir()
+	c := &Config{
+		Mode:        "rule",
+		MainGroup:   "主线路",
+		GlobalGroup: "主线路",
+		Rules: []Rule{
+			{Name: "测速专用", Outbound: "测速", Domain: []string{"speed.cloudflare.com"}},
+		},
+		CustomRuleSets: []CustomRuleSet{
+			{Name: "全屋去广告", URL: "https://example.com/ads.json", Format: "source", Outbound: "block", Update: "daily"},
+			{Name: "Meta", URL: "https://example.com/meta.srs", Format: "binary", Outbound: "198节点", Update: "daily"},
+		},
+	}
+	c.RuleSets.Dir = dir
+	c.LAN.CIDR = []string{"192.168.1.0/24"}
+
+	// 1. 写入 JSON 源格式广告规则集
+	adsPath := customRSPath(c, c.CustomRuleSets[0])
+	os.MkdirAll(filepath.Dir(adsPath), 0o755)
+	os.WriteFile(adsPath, []byte(`{"version":3,"rules":[{"domain_suffix":["doubleclick.net"]}]}`), 0o644)
+
+	// 2. 用 sing-box 原生 srs.Write 写入真实 .srs 二进制 Meta 规则集
+	var metaBuf bytes.Buffer
+	if err := srs.Write(&metaBuf, option.PlainRuleSet{
+		Rules: []option.HeadlessRule{{
+			Type: "default",
+			DefaultOptions: option.DefaultHeadlessRule{
+				DomainSuffix: []string{"instagram.com", "facebook.com", "meta.com"},
+			},
+		}},
+	}, 3); err != nil {
+		t.Fatalf("srs.Write meta failed: %v", err)
+	}
+	metaPath := customRSPath(c, c.CustomRuleSets[1])
+	os.WriteFile(metaPath, metaBuf.Bytes(), 0o644)
+
+	// 3. 写入真实 geosite-cn.srs
+	var cnBuf bytes.Buffer
+	if err := srs.Write(&cnBuf, option.PlainRuleSet{
+		Rules: []option.HeadlessRule{{
+			Type: "default",
+			DefaultOptions: option.DefaultHeadlessRule{
+				DomainSuffix: []string{"bilibili.com"},
+			},
+		}},
+	}, 3); err != nil {
+		t.Fatalf("srs.Write geosite-cn failed: %v", err)
+	}
+	os.WriteFile(filepath.Join(dir, "geosite-cn.srs"), cnBuf.Bytes(), 0o644)
+
+	// 验证精确优先级：自定义规则 > 远程规则集（按顺序）> geosite-cn.srs > geoip-cn > 主线路
+	if rule, out := diagnoseRule(c, "speed.cloudflare.com", nil, "", "", false); out != "测速" || !strings.Contains(rule, "测速专用") {
+		t.Fatalf("expected custom rule 测速, got %q -> %q", rule, out)
+	}
+	if rule, out := diagnoseRule(c, "ad.doubleclick.net", nil, "", "", false); out != "block" || !strings.Contains(rule, "全屋去广告") {
+		t.Fatalf("expected source ruleset block, got %q -> %q", rule, out)
+	}
+	if rule, out := diagnoseRule(c, "www.instagram.com", nil, "", "", true); out != "198节点" || !strings.Contains(rule, "Meta") {
+		t.Fatalf("expected Meta .srs to match before geoip-cn, got %q -> %q", rule, out)
+	}
+	if rule, out := diagnoseRule(c, "www.bilibili.com", nil, "", "", false); out != "direct" || !strings.Contains(rule, "geosite-cn") {
+		t.Fatalf("expected geosite-cn.srs direct, got %q -> %q", rule, out)
+	}
+	if _, out := diagnoseRule(c, "example.org", nil, "", "", false); out != "主线路" {
+		t.Fatalf("expected fallback 主线路, got %q", out)
+	}
+}
+
+func TestFetchProgressAndBuiltinRuleURLs(t *testing.T) {
+	// 生成合法 .srs 用于测试进度下载与内置更新校验
+	var srsBuf bytes.Buffer
+	if err := srs.Write(&srsBuf, option.PlainRuleSet{
+		Rules: []option.HeadlessRule{{
+			Type:           "default",
+			DefaultOptions: option.DefaultHeadlessRule{DomainSuffix: []string{"qq.com", "baidu.com"}},
+		}},
+	}, 3); err != nil {
+		t.Fatal(err)
+	}
+	payload := srsBuf.Bytes()
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/bad.srs":
+			w.Write([]byte("<html>not a ruleset</html>"))
+		case "/good.srs":
+			w.Header().Set("Content-Length", "0") // let server set real length via Write
+			w.Header().Del("Content-Length")
+			w.Write(payload)
+		}
+	}))
+	defer ts.Close()
+
+	var progCalls int
+	var lastGot int64
+	got, err := fetchProgress(context.Background(), ts.Client(), ts.URL+"/good.srs", "tinylane-test", 1<<20, func(g, tot, spd int64) {
+		progCalls++
+		lastGot = g
+	})
+	if err != nil || !bytes.Equal(got, payload) || progCalls < 2 || lastGot != int64(len(payload)) {
+		t.Fatalf("fetchProgress unexpected: err=%v len=%d calls=%d lastGot=%d", err, len(got), progCalls, lastGot)
+	}
+
+	// 测试内置规则集：第一个链接是坏文件，自动回落第二个链接并校验成功写入
+	dir := t.TempDir()
+	c := &Config{}
+	c.RuleSets.Dir = dir
+	c.RuleSets.GeositeCN = []string{ts.URL + "/bad.srs", ts.URL + "/good.srs"}
+	st, used, err := updateOneBuiltinRule(context.Background(), c, "geosite-cn.srs", nil, nil, nil)
+	if err != nil || used != ts.URL+"/good.srs" || st.count != 2 {
+		t.Fatalf("updateOneBuiltinRule fallback failed: err=%v used=%q st=%+v", err, used, st)
+	}
+	if !sameURLList(builtinRSDefaults("geosite-cn.srs"), defaultGeositeCNURLs) || sameURLList(c.RuleSets.GeositeCN, defaultGeositeCNURLs) {
+		t.Fatalf("builtin default comparison mismatch")
+	}
+	if calcPct(50, 200) != 25 || calcPct(10, 0) != -1 {
+		t.Fatalf("calcPct unexpected")
+	}
+	// 验证在线预设清单解析与不安全链接过滤
+	cat, err := parsePresetCatalog([]byte(`{
+		"version":1,"updated":"2026-12-25",
+		"builtin":{"geosite-cn.srs":["https://example.com/cn.srs","javascript:bad"]},
+		"presets":[
+			{"g":"去广告","lbl":"精简","name":"去广告精简","url":"https://example.com/ad.srs","fmt":"binary","out":"block","upd":"daily"},
+			{"g":"恶意","lbl":"bad","name":"bad","url":"ftp://bad.example/x.srs"}
+		]
+	}`))
+	if err != nil || len(cat.Presets) != 1 || cat.Presets[0].Name != "去广告精简" || len(cat.Builtin["geosite-cn.srs"]) != 1 {
+		t.Fatalf("parsePresetCatalog unexpected: err=%v cat=%+v", err, cat)
+	}
+}
+
+func TestChainedDetourSocksAndDNSHostsGen(t *testing.T) {
+	// 1. 解析 socks5:// 落地节点并验证导出分享链接往返一致
+	nd, err := linkToNode("socks5://alice:s3cr3t@198.51.100.88:1080?detour=%E4%B8%BB%E7%BA%BF%E8%B7%AF#US-Home")
+	if err != nil || nd.Name != "US-Home" || nd.Type() != "socks" || nd.Detour() != "主线路" {
+		t.Fatalf("socks5 linkToNode unexpected: err=%v nd=%+v", err, nd)
+	}
+	shared, err := nodeToShareLink(nd)
+	if err != nil || !strings.HasPrefix(shared, "socks5://alice:s3cr3t@198.51.100.88:1080") || !strings.Contains(shared, "detour=") {
+		t.Fatalf("nodeToShareLink socks5 unexpected: err=%v link=%q", err, shared)
+	}
+	// 2. 验证 genSB 输出 DNS 乐观缓存、cache_capacity、hosts 服务器及链式落地省略 domain_resolver
+	dir := t.TempDir()
+	c := &Config{
+		Enabled:     true,
+		Mode:        "rule",
+		MainGroup:   "主线路",
+		GlobalGroup: "主线路",
+		LogLevel:    "warn",
+		TProxyPort:  7893,
+		DNSPort:     1053,
+		FwMark:      0x7a,
+		RouteTable:  100,
+		Nodes: []Node{
+			{Name: "hk1", Outbound: M{"type": "vless", "server": "hk.example.com", "server_port": 443, "uuid": "00000000-0000-0000-0000-000000000000"}},
+			nd,
+		},
+		Groups: []Group{
+			{Name: "主线路", Type: "select", Members: []string{"hk1"}},
+			{Name: "家宽落地", Type: "select", Members: []string{"US-Home"}},
+		},
+	}
+	c.LAN.Iface = "br-lan"
+	c.LAN.CIDR = []string{"192.168.1.0/24"}
+	c.ClashAPI.Listen = "127.0.0.1:9090"
+	c.ClashAPI.Secret = "secret"
+	c.DNS.CN = []string{"223.5.5.5"}
+	c.DNS.Foreign = []string{"https://1.1.1.1/dns-query"}
+	c.DNS.Detour = "主线路"
+	c.DNS.CacheCapacity = 2048
+	c.DNS.Hosts = map[string]string{"nas.home": "192.168.1.50", "router.lan": "192.168.1.1"}
+	c.RuleSets.Dir = dir
+	c.DirectTimeoutS = 15
+	c.computeEff()
+	if err := c.validate(); err != nil {
+		t.Fatalf("valid chained detour + hosts config rejected: %v", err)
+	}
+	data, err := genSB(c)
+	if err != nil {
+		t.Fatalf("genSB failed: %v", err)
+	}
+	s := string(data)
+	for _, want := range []string{`"optimistic": true`, `"cache_capacity": 2048`, `"tag": "dns-hosts"`, `"nas.home"`, `"192.168.1.50"`, `"detour": "主线路"`} {
+		if !strings.Contains(s, want) {
+			t.Fatalf("expected %s in generated sing-box config", want)
+		}
+	}
+	// 3. 循环链式代理必须被拦截（节点 -> 组 -> 该节点）
+	c.Groups[0].Members = []string{"hk1", "US-Home"}
+	c.computeEff()
+	if err := c.validate(); err == nil || !strings.Contains(err.Error(), "循环") {
+		t.Fatalf("expected detour cycle error, got %v", err)
 	}
 }

@@ -48,9 +48,12 @@ func buildSingBox(c *Config) (M, error) {
 			ob["initial_packet_size"] = c.HY2MTUFix.InitialPacketSize
 			ob["disable_path_mtu_discovery"] = c.HY2MTUFix.DisablePMTUD
 		}
-		// 节点域名一律用国内 DNS 直连解析，不依赖 dnsmasq（避免环路）
-		if _, ok := ob["domain_resolver"]; !ok {
-			ob["domain_resolver"] = tagDNSCN
+		// 节点域名一律用国内 DNS 直连解析，不依赖 dnsmasq（避免环路）；
+		// 链式落地节点（含 detour）交由前置代理解析目标域名，避免落地域名在国内被污染。
+		if n.Detour() == "" {
+			if _, ok := ob["domain_resolver"]; !ok {
+				ob["domain_resolver"] = tagDNSCN
+			}
 		}
 		outbounds = append(outbounds, ob)
 	}
@@ -210,11 +213,18 @@ func buildSingBox(c *Config) (M, error) {
 	// ---------- DNS ----------
 	dnsServers := []any{dnsServer(tagDNSCN, c.DNS.CN[0], "")}
 	dnsServers = append(dnsServers, dnsServer(tagDNSRem, c.DNS.Foreign[0], c.DNS.Detour))
+	hostsMap, _ := parseDNSHosts(c.DNS.Hosts)
+	if len(hostsMap) > 0 {
+		dnsServers = append(dnsServers, M{"tag": "dns-hosts", "type": "hosts", "predefined": hostsMap})
+	}
 	var dnsRules []any
 	// 剥离 dnsmasq addsubnet=32 附带的局域网 EDNS0 Client Subnet：既能按设备统计广告拦截，又不泄露内网 IP、不分裂内核 DNS 缓存
 	dnsRules = append(dnsRules, M{"action": "route-options", "remove_client_subnet": true})
 	// IPv6 第一版不处理：AAAA 直接回空
 	dnsRules = append(dnsRules, M{"query_type": []string{"AAAA"}, "action": "predefined", "rcode": "NOERROR"})
+	if len(hostsMap) > 0 {
+		dnsRules = append(dnsRules, M{"domain": sortedKeys(hostsMap), "action": "route", "server": "dns-hosts"})
+	}
 	dnsRules = append(dnsRules, M{"domain_suffix": []string{"lan", "local", "localhost"}, "action": "route", "server": tagDNSCN})
 	// 自定义规则里的域名：去向是直连 → 国内 DNS；否则 → 国外 DNS（经代理）
 	var dDirect, dProxy []M
@@ -263,6 +273,12 @@ func buildSingBox(c *Config) (M, error) {
 		"rules":    dnsRules,
 		"final":    tagDNSRem,
 		"strategy": "ipv4_only",
+	}
+	if c.dnsOptimistic() {
+		dns["optimistic"] = true
+	}
+	if c.DNS.CacheCapacity > 0 {
+		dns["cache_capacity"] = c.DNS.CacheCapacity
 	}
 
 	clash := M{

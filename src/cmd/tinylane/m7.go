@@ -260,6 +260,11 @@ func refsTo(c *Config, name string, withGroups bool) []string {
 			out = append(out, "规则集「"+r.Name+"」")
 		}
 	}
+	for _, n := range c.Nodes {
+		if n.Detour() == name {
+			out = append(out, "节点「"+n.Name+"」的链式代理")
+		}
+	}
 	for _, d := range c.Devices {
 		if d.Group == name {
 			out = append(out, "设备「"+d.Name+"」")

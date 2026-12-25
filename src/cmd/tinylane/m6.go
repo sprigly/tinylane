@@ -14,6 +14,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -97,14 +98,362 @@ func parseRuleSet(format string, data []byte) (rsStat, error) {
 	return st, nil
 }
 
+type RSJob struct {
+	ID        string `json:"id"`                   // custom:<name> | builtin:<file>
+	Kind      string `json:"kind"`                 // custom | builtin
+	Name      string `json:"name"`                 // 展示名称
+	Stage     string `json:"stage"`                // queued | downloading | verifying | applying | done | error
+	URL       string `json:"url,omitempty"`        // 当前下载 URL
+	MirrorIdx int    `json:"mirror_idx,omitempty"` // 内置多镜像第 N 个（1-based）
+	MirrorTot int    `json:"mirror_tot,omitempty"`
+	Via       string `json:"via,omitempty"` // direct | proxy
+	Bytes     int64  `json:"bytes"`
+	Total     int64  `json:"total"`
+	Pct       int    `json:"pct"` // 0..100；未知总量时 -1
+	SpeedBPS  int64  `json:"speed_bps"`
+	Count     int    `json:"count,omitempty"`
+	Error     string `json:"error,omitempty"`
+	StartedAt int64  `json:"started_at"`
+	UpdatedAt int64  `json:"updated_at"`
+	DoneAt    int64  `json:"done_at,omitempty"`
+}
+
+func (j *RSJob) active() bool {
+	return j != nil && (j.Stage == "queued" || j.Stage == "downloading" || j.Stage == "verifying" || j.Stage == "applying")
+}
+
 type RuleSetManager struct {
 	d       *Daemon
 	mu      sync.Mutex
 	lastTry map[string]time.Time
+	jobsMu  sync.Mutex
+	jobs    map[string]*RSJob
 }
 
 func newRuleSetManager(d *Daemon) *RuleSetManager {
-	return &RuleSetManager{d: d, lastTry: map[string]time.Time{}}
+	return &RuleSetManager{d: d, lastTry: map[string]time.Time{}, jobs: map[string]*RSJob{}}
+}
+
+func (m *RuleSetManager) Snapshot() []RSJob {
+	if m == nil {
+		return nil
+	}
+	m.jobsMu.Lock()
+	defer m.jobsMu.Unlock()
+	now := time.Now().Unix()
+	var out []RSJob
+	for k, j := range m.jobs {
+		if !j.active() && j.DoneAt > 0 && now-j.DoneAt > 300 {
+			delete(m.jobs, k)
+			continue
+		}
+		out = append(out, *j)
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].StartedAt != out[j].StartedAt {
+			return out[i].StartedAt > out[j].StartedAt
+		}
+		return out[i].ID < out[j].ID
+	})
+	return out
+}
+
+func (m *RuleSetManager) DropJob(id string) {
+	if m == nil {
+		return
+	}
+	m.jobsMu.Lock()
+	delete(m.jobs, id)
+	m.jobsMu.Unlock()
+}
+
+// ---------------- 在线规则集预设目录（按需拉取，零常驻内存） ----------------
+
+var defaultPresetCatalogURLs = []string{
+	"https://raw.githubusercontent.com/sprigly/tinylane/main/presets/rulesets.json",
+	"https://testingcf.jsdelivr.net/gh/sprigly/tinylane@main/presets/rulesets.json",
+}
+
+type RSPresetItem struct {
+	G     string `json:"g"`
+	GEn   string `json:"g_en,omitempty"`
+	Lbl   string `json:"lbl"`
+	LblEn string `json:"lbl_en,omitempty"`
+	Name  string `json:"name"`
+	URL   string `json:"url"`
+	Fmt   string `json:"fmt,omitempty"`
+	Out   string `json:"out,omitempty"`
+	Upd   string `json:"upd,omitempty"`
+	Tip   string `json:"tip,omitempty"`
+	TipEn string `json:"tip_en,omitempty"`
+}
+
+type RSPresetCatalog struct {
+	Version int                 `json:"version"`
+	Updated string              `json:"updated,omitempty"`
+	Builtin map[string][]string `json:"builtin,omitempty"`
+	Presets []RSPresetItem      `json:"presets"`
+}
+
+func parsePresetCatalog(data []byte) (RSPresetCatalog, error) {
+	var cat RSPresetCatalog
+	if err := json.Unmarshal(data, &cat); err != nil {
+		return cat, fmt.Errorf("预设清单格式无效：%v", err)
+	}
+	var clean []RSPresetItem
+	for _, p := range cat.Presets {
+		p.G, p.Lbl, p.Name, p.URL = strings.TrimSpace(p.G), strings.TrimSpace(p.Lbl), strings.TrimSpace(p.Name), strings.TrimSpace(p.URL)
+		if p.G == "" || p.Lbl == "" || p.Name == "" {
+			continue
+		}
+		if !(strings.HasPrefix(p.URL, "https://") || strings.HasPrefix(p.URL, "http://")) {
+			continue
+		}
+		clean = append(clean, p)
+	}
+	if len(clean) == 0 {
+		return cat, fmt.Errorf("在线预设清单为空")
+	}
+	cat.Presets = clean
+	if len(cat.Builtin) > 0 {
+		cb := map[string][]string{}
+		for k, us := range cat.Builtin {
+			if k != "geosite-cn.srs" && k != "geoip-cn.srs" {
+				continue
+			}
+			var ok []string
+			for _, u := range us {
+				u = strings.TrimSpace(u)
+				if strings.HasPrefix(u, "https://") || strings.HasPrefix(u, "http://") {
+					ok = append(ok, u)
+				}
+			}
+			if len(ok) > 0 {
+				cb[k] = ok
+			}
+		}
+		cat.Builtin = cb
+	}
+	return cat, nil
+}
+
+// fetchOnlinePresets：按需从 GitHub / jsDelivr 拉取最新规则集预设清单（上限 64 KB，不常驻路由器内存）。
+func (m *RuleSetManager) fetchOnlinePresets(urls []string) (RSPresetCatalog, string, error) {
+	if len(urls) == 0 {
+		urls = defaultPresetCatalogURLs
+	}
+	c := m.d.conf()
+	ctx := m.d.baseCtx()
+	var lastErr error
+	for _, u := range urls {
+		data, err := fetchURLProgress(ctx, c, u, "tinylane/"+tlVersion, 64<<10, nil)
+		if err != nil {
+			lastErr = err
+			continue
+		}
+		cat, err := parsePresetCatalog(data)
+		if err != nil {
+			lastErr = err
+			continue
+		}
+		return cat, u, nil
+	}
+	if lastErr == nil {
+		lastErr = fmt.Errorf("未配置在线预设地址")
+	}
+	return RSPresetCatalog{}, "", lastErr
+}
+
+func (m *RuleSetManager) setJob(id string, fn func(*RSJob)) {
+	m.jobsMu.Lock()
+	if j, ok := m.jobs[id]; ok {
+		fn(j)
+		j.UpdatedAt = time.Now().Unix()
+	}
+	m.jobsMu.Unlock()
+}
+
+func calcPct(got, total int64) int {
+	if total <= 0 {
+		return -1
+	}
+	p := int(got * 100 / total)
+	if p > 100 {
+		p = 100
+	}
+	return p
+}
+
+// StartCustom：启动异步后台下载（带实时进度）；若同一规则集已在下载则复用现有任务。
+func (m *RuleSetManager) StartCustom(name string) (RSJob, error) {
+	c := m.d.conf()
+	r, ok := findRS(c, name)
+	if !ok {
+		return RSJob{}, fmt.Errorf("没有规则集 %q", name)
+	}
+	id := "custom:" + name
+	now := time.Now().Unix()
+	m.jobsMu.Lock()
+	if cur, ok := m.jobs[id]; ok && cur.active() {
+		cp := *cur
+		m.jobsMu.Unlock()
+		return cp, nil
+	}
+	j := &RSJob{ID: id, Kind: "custom", Name: name, Stage: "queued", URL: r.URL, Pct: -1, StartedAt: now, UpdatedAt: now}
+	m.jobs[id] = j
+	cp := *j
+	m.jobsMu.Unlock()
+
+	go m.runCustomJob(name, id)
+	return cp, nil
+}
+
+func (m *RuleSetManager) runCustomJob(name, id string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	c := m.d.conf()
+	r, ok := findRS(c, name)
+	if !ok {
+		m.setJob(id, func(j *RSJob) { j.Stage = "error"; j.Error = "规则集已被删除"; j.DoneAt = time.Now().Unix() })
+		return
+	}
+	m.setJob(id, func(j *RSJob) { j.Stage = "downloading"; j.URL = r.URL; j.Bytes = 0; j.Total = 0; j.Pct = -1; j.SpeedBPS = 0 })
+	ctx := m.d.baseCtx()
+	data, err := fetchURLProgress(ctx, c, r.URL, "tinylane/"+tlVersion, 4<<20, func(via string, got, total, speed int64) {
+		m.setJob(id, func(j *RSJob) {
+			j.Stage = "downloading"
+			j.Via = via
+			j.Bytes = got
+			j.Total = total
+			j.Pct = calcPct(got, total)
+			j.SpeedBPS = speed
+		})
+	})
+	var st rsStat
+	if err == nil {
+		m.setJob(id, func(j *RSJob) { j.Stage = "verifying"; j.Pct = 100; j.SpeedBPS = 0 })
+		st, err = parseRuleSet(r.Format, data)
+	}
+	if err == nil {
+		m.setJob(id, func(j *RSJob) { j.Stage = "applying"; j.Count = st.count })
+		err = m.install(c, r, data, st)
+	}
+	if err != nil {
+		m.setErr(name, err.Error())
+		m.d.events.add("config", fmt.Sprintf("规则集「%s」更新失败：%v", name, err))
+		m.setJob(id, func(j *RSJob) { j.Stage = "error"; j.Error = err.Error(); j.SpeedBPS = 0; j.DoneAt = time.Now().Unix() })
+		return
+	}
+	m.setJob(id, func(j *RSJob) { j.Stage = "done"; j.Pct = 100; j.Count = st.count; j.SpeedBPS = 0; j.DoneAt = time.Now().Unix() })
+}
+
+// StartBuiltin：启动内置规则集（geosite-cn.srs / geoip-cn.srs 或全部）异步后台下载（带实时进度）。
+func (m *RuleSetManager) StartBuiltin(target string) ([]RSJob, error) {
+	var files []string
+	switch target {
+	case "":
+		files = []string{"geosite-cn.srs", "geoip-cn.srs"}
+	case "geosite-cn.srs", "geoip-cn.srs":
+		files = []string{target}
+	default:
+		return nil, fmt.Errorf("未知内置规则集：%q", target)
+	}
+	c := m.d.conf()
+	now := time.Now().Unix()
+	var toRun []string
+	var snaps []RSJob
+	m.jobsMu.Lock()
+	for _, f := range files {
+		id := "builtin:" + f
+		if cur, ok := m.jobs[id]; ok && cur.active() {
+			snaps = append(snaps, *cur)
+			continue
+		}
+		urls := builtinRSURLs(c, f)
+		firstURL := ""
+		if len(urls) > 0 {
+			firstURL = urls[0]
+		}
+		j := &RSJob{ID: id, Kind: "builtin", Name: f, Stage: "queued", URL: firstURL, MirrorTot: len(urls), Pct: -1, StartedAt: now, UpdatedAt: now}
+		m.jobs[id] = j
+		snaps = append(snaps, *j)
+		toRun = append(toRun, f)
+	}
+	m.jobsMu.Unlock()
+
+	if len(toRun) > 0 {
+		go m.runBuiltinJobs(toRun)
+	}
+	return snaps, nil
+}
+
+func (m *RuleSetManager) runBuiltinJobs(files []string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	c := m.d.conf()
+	ctx := m.d.baseCtx()
+	var okFiles []string
+	okStats := map[string]rsStat{}
+	for _, f := range files {
+		id := "builtin:" + f
+		st, used, err := updateOneBuiltinRule(ctx, c, f,
+			func(idx, tot int, u string) {
+				m.setJob(id, func(j *RSJob) {
+					j.Stage = "downloading"
+					j.MirrorIdx = idx
+					j.MirrorTot = tot
+					j.URL = u
+					j.Bytes = 0
+					j.Total = 0
+					j.Pct = -1
+					j.SpeedBPS = 0
+				})
+			},
+			func(via string, got, total, speed int64) {
+				m.setJob(id, func(j *RSJob) {
+					j.Stage = "downloading"
+					j.Via = via
+					j.Bytes = got
+					j.Total = total
+					j.Pct = calcPct(got, total)
+					j.SpeedBPS = speed
+				})
+			},
+			func() {
+				m.setJob(id, func(j *RSJob) { j.Stage = "verifying"; j.Pct = 100; j.SpeedBPS = 0 })
+			},
+		)
+		if err != nil {
+			m.d.events.add("config", fmt.Sprintf("内置规则集「%s」更新失败：%v", f, err))
+			m.setJob(id, func(j *RSJob) { j.Stage = "error"; j.Error = err.Error(); j.SpeedBPS = 0; j.DoneAt = time.Now().Unix() })
+			continue
+		}
+		okFiles = append(okFiles, f)
+		okStats[f] = st
+		m.setJob(id, func(j *RSJob) { j.Stage = "applying"; j.URL = used; j.Count = st.count; j.SpeedBPS = 0 })
+	}
+	if len(okFiles) == 0 {
+		return
+	}
+	var applyErr error
+	if err := m.d.hotReload(); err != nil {
+		applyErr = err
+	} else if err := m.d.syncNft(); err != nil {
+		applyErr = err
+	}
+	for _, f := range okFiles {
+		id := "builtin:" + f
+		if applyErr != nil {
+			m.setJob(id, func(j *RSJob) { j.Stage = "error"; j.Error = "应用失败：" + applyErr.Error(); j.DoneAt = time.Now().Unix() })
+		} else {
+			m.setJob(id, func(j *RSJob) { j.Stage = "done"; j.Pct = 100; j.Count = okStats[f].count; j.DoneAt = time.Now().Unix() })
+		}
+	}
+	if applyErr != nil {
+		m.d.events.add("config", fmt.Sprintf("内置规则集应用失败：%v", applyErr))
+	} else {
+		m.d.events.add("config", fmt.Sprintf("内置规则集已更新（%s）", strings.Join(okFiles, "、")))
+	}
 }
 
 func findRS(c *Config, name string) (CustomRuleSet, bool) {
@@ -116,7 +465,7 @@ func findRS(c *Config, name string) (CustomRuleSet, bool) {
 	return CustomRuleSet{}, false
 }
 
-// Update：下载 → 校验 → 写文件（留 .prev）→ 写回统计（applyEdit 负责 check + 热重载）。失败时恢复旧文件。
+// Update：同步下载 → 校验 → 写文件 → 写回统计（保留给 CLI / 兼容旧 API / 定时调度）。
 func (m *RuleSetManager) Update(name string) (CustomRuleSet, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -125,7 +474,7 @@ func (m *RuleSetManager) Update(name string) (CustomRuleSet, error) {
 	if !ok {
 		return r, fmt.Errorf("没有规则集 %q", name)
 	}
-	data, err := m.d.subs.fetch(Sub{URL: r.URL}, "tinylane/"+tlVersion)
+	data, err := fetchURLProgress(m.d.baseCtx(), c, r.URL, "tinylane/"+tlVersion, 4<<20, nil)
 	if err == nil {
 		var st rsStat
 		st, err = parseRuleSet(r.Format, data)
@@ -248,6 +597,29 @@ func (m *RuleSetManager) scheduler() {
 			m.lastTry[r.Name] = now
 			m.mu.Unlock()
 			m.Update(r.Name)
+		}
+		// 内置规则集（geosite-cn.srs / geoip-cn.srs）按 update_days 在 04:00–06:00 定时更新
+		if c.RuleSets.UpdateDays > 0 && h >= 4 && h < 6 {
+			dueAge := time.Duration(c.RuleSets.UpdateDays)*24*time.Hour - time.Hour
+			var due []string
+			for _, f := range []string{"geosite-cn.srs", "geoip-cn.srs"} {
+				fi, err := os.Stat(filepath.Join(c.RuleSets.Dir, f))
+				if err == nil && time.Since(fi.ModTime()) < dueAge {
+					continue
+				}
+				due = append(due, f)
+			}
+			if len(due) > 0 {
+				m.mu.Lock()
+				lt := m.lastTry["__builtin__"]
+				if time.Since(lt) >= 2*time.Hour {
+					m.lastTry["__builtin__"] = now
+					m.mu.Unlock()
+					m.runBuiltinJobs(due)
+				} else {
+					m.mu.Unlock()
+				}
+			}
 		}
 	}
 }

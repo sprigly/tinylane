@@ -35,16 +35,27 @@ func TestM11VersionCompare(t *testing.T) {
 		{"0.4.5-m10", "0.4.5", -1}, {"0.4.5", "0.4.5-m10", 1}, {"0.4.5-m10", "0.4.5-m9", 1}, {"0.4.5-m10", "0.4.4", 1},
 		{"0.4.6", "0.4.5-m11", 1}, {"0.4.10", "0.4.9", 1}, {"v0.4.5", "0.4.5", 0}, {"0.4.5-rc1", "0.4.5-m11", 1},
 		{"0.4.5-rc2", "0.4.5-rc10", -1}, {"1.0.0", "0.99.99", 1}, {"0.4.5-m11", "0.4.5-m11", 0}, {"bad", "0.0.1", -1},
+		{"0.6.0-alpha.1", "0.6.0-alpha.2", -1}, {"0.6.0-alpha.2", "0.6.0-alpha.10", -1},
+		{"0.6.0-alpha.10", "0.6.0-beta.1", -1}, {"0.6.0-beta.1", "0.6.0-rc.1", -1},
+		{"0.6.0-rc.1", "0.6.0", -1}, {"0.6.0", "0.6.1", -1}, {"0.5.1", "0.6.0-alpha.1", -1},
 	}
 	for _, c := range cases {
 		if got := cmpVer(c.a, c.b); got != c.want {
 			t.Errorf("cmpVer(%q,%q)=%d want %d", c.a, c.b, got, c.want)
 		}
 	}
-	for tag, want := range map[string]bool{"v0.4.6": true, "v1.2.3": true, "v0.4.6-m1": false, "v0.4.6-rc1": false, "0.4.6": false, "v0.4": false} {
+	for tag, want := range map[string]bool{"v0.4.6": true, "v1.2.3": true, "v0.4.6-m1": false, "v0.4.6-rc1": false, "v0.6.0-alpha.1": false, "Prerelease-Alpha": false, "0.4.6": false, "v0.4": false} {
 		if isFormalTag(tag) != want {
 			t.Errorf("isFormalTag(%q) != %v", tag, want)
 		}
+	}
+	for tag, want := range map[string]bool{"v0.6.0-alpha.1": true, "v0.6.0-beta.2": true, "v0.6.0-rc.1": true, "v0.5.0-rc8": true, "v0.6.0": false, "Prerelease-Alpha": false} {
+		if isPreTag(tag) != want {
+			t.Errorf("isPreTag(%q) != %v", tag, want)
+		}
+	}
+	if !isRollingPreTag("Prerelease-Alpha") || !isRollingPreTag("prerelease-alpha") || isRollingPreTag("v0.6.0") {
+		t.Errorf("isRollingPreTag check failed")
 	}
 }
 
@@ -792,5 +803,79 @@ func TestM11PinnedParserAndCache(t *testing.T) {
 	res2 := u.Pinned(context.Background(), false)
 	if hits != 1 || len(res2["repos"].([]pinnedRepo)) != 1 {
 		t.Fatalf("6 小时内应命中缓存：hits=%d", hits)
+	}
+}
+
+func TestM11RollingPrereleaseAlphaAndChannelIsolation(t *testing.T) {
+	arch := runtime.GOARCH
+	mkAssets := func(ver string) []map[string]any {
+		base := "tinylane-" + ver + "-linux-" + arch
+		return []map[string]any{
+			{"name": base, "size": 2048, "browser_download_url": "http://example.invalid/" + base},
+			{"name": base + ".gz", "size": 1024, "browser_download_url": "http://example.invalid/" + base + ".gz"},
+			{"name": "SHA256SUMS-" + arch + ".txt", "size": 64, "browser_download_url": "http://example.invalid/sums"},
+			{"name": "SHA256SUMS-" + arch + ".txt.sig", "size": 88, "browser_download_url": "http://example.invalid/sig"},
+		}
+	}
+	rels := []map[string]any{
+		{"tag_name": "Prerelease-Alpha", "name": "Prerelease-Alpha (v0.6.0-alpha.42)", "prerelease": true, "draft": false, "assets": mkAssets("0.6.0-alpha.42")},
+		{"tag_name": "v0.5.0", "name": "TinyLane 0.5.0", "prerelease": false, "draft": false, "assets": mkAssets("0.5.0")},
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/repos/sprigly/tinylane/releases/latest":
+			json.NewEncoder(w).Encode(rels[1])
+		case "/repos/sprigly/tinylane/releases":
+			json.NewEncoder(w).Encode(rels)
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+
+	// 1. 稳定版用户（Beta=false）绝对不能收到 Prerelease-Alpha
+	e1 := newFakeEnv(t, "0.5.0")
+	uStable := e1.updater("0.5.0", okFns())
+	uStable.api = srv.URL
+	if err := uStable.Check(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if uStable.st.Latest == nil || uStable.st.Latest.Ver != "0.5.0" || uStable.st.Latest.Prerelease {
+		t.Fatalf("稳定版用户不应收到 Alpha 更新：%+v", uStable.st.Latest)
+	}
+	if _, err := uStable.pickRelease(context.Background(), false, func(string) bool { return true }); err != nil {
+		t.Fatal(err)
+	}
+
+	// 2. 开启测试版通道（Beta=true）正确识别 Prerelease-Alpha 内的 0.6.0-alpha.42 及 fetchTag 回落
+	e2 := newFakeEnv(t, "0.5.0")
+	uBeta := e2.updater("0.5.0", okFns())
+	uBeta.api = srv.URL
+	d := &Daemon{}
+	cfg := &Config{}
+	cfg.Update.Beta = true
+	d.cfg.Store(cfg)
+	uBeta.d = d
+	if err := uBeta.Check(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if uBeta.st.Latest == nil || uBeta.st.Latest.Ver != "0.6.0-alpha.42" || uBeta.st.Latest.Tag != "Prerelease-Alpha" || !uBeta.st.Latest.Prerelease || uBeta.st.Latest.Missing != "" {
+		t.Fatalf("测试版通道应识别 Prerelease-Alpha(0.6.0-alpha.42)：%+v", uBeta.st.Latest)
+	}
+	rTag, err := uBeta.fetchTag(context.Background(), "0.6.0-alpha.42")
+	if err != nil || rTag.Ver != "0.6.0-alpha.42" || rTag.Tag != "Prerelease-Alpha" {
+		t.Fatalf("fetchTag 回落查找滚动 Alpha 失败：err=%v r=%+v", err, rTag)
+	}
+
+	// 3. 测试签名与正式签名严格分离：测试私钥签名绝不能通过正式版验签
+	stablePub, _, _ := ed25519.GenerateKey(rand.Reader)
+	betaPub, betaPriv, _ := ed25519.GenerateKey(rand.Reader)
+	sums := []byte("abc  tinylane-0.6.0-linux-arm64\n")
+	betaSig := []byte(base64.StdEncoding.EncodeToString(ed25519.Sign(betaPriv, sums)) + "\n")
+	if err := verifySumsForRelease(sums, betaSig, true, stablePub, betaPub); err != nil {
+		t.Fatalf("测试版应接受测试私钥签名：%v", err)
+	}
+	if err := verifySumsForRelease(sums, betaSig, false, stablePub, betaPub); err == nil {
+		t.Fatalf("正式版绝不能接受测试私钥签名")
 	}
 }

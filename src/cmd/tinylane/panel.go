@@ -686,6 +686,31 @@ func (p *Panel) routes() map[string]handler {
 			if ll != "" && ll != "error" && ll != "warn" && ll != "info" {
 				return nil, fmt.Errorf("日志级别只能是 error / warn / info")
 			}
+			hasOpt := false
+			optOn := true
+			if _, ok := in["optimistic"]; ok {
+				hasOpt, optOn = true, getb(in, "optimistic")
+			}
+			hasCap := false
+			capVal := 0
+			if _, ok := in["cache_capacity"]; ok {
+				capVal = geti(in, "cache_capacity")
+				if capVal != -1 && (capVal < 128 || capVal > 32768) {
+					return nil, fmt.Errorf("DNS 缓存上限需为 128–32768（或 -1 不限）")
+				}
+				hasCap = true
+			}
+			hasHosts := false
+			var hosts map[string]string
+			if v, ok := in["hosts"]; ok {
+				if err := json.Unmarshal(v, &hosts); err != nil {
+					return nil, fmt.Errorf("自定义 Hosts 格式无效")
+				}
+				if _, err := parseDNSHosts(hosts); err != nil {
+					return nil, err
+				}
+				hasHosts = true
+			}
 			return nil, d.applyEdit(applyOpts{desc: "DNS 与日志设置已保存"}, func(m map[string]any) error {
 				dm, _ := m["dns"].(map[string]any)
 				if dm == nil {
@@ -693,6 +718,24 @@ func (p *Panel) routes() map[string]handler {
 				}
 				dm["cn"] = cn
 				dm["foreign"] = foreign
+				if hasOpt {
+					dm["optimistic"] = optOn
+				}
+				if hasCap {
+					dm["cache_capacity"] = capVal
+				}
+				if hasHosts {
+					if len(hosts) == 0 {
+						delete(dm, "hosts")
+					} else {
+						norm := map[string]string{}
+						for k, v := range hosts {
+							dom := strings.ToLower(strings.TrimSuffix(strings.TrimSpace(k), "."))
+							norm[dom] = strings.TrimSpace(v)
+						}
+						dm["hosts"] = norm
+					}
+				}
 				m["dns"] = dm
 				if ll != "" {
 					m["log_level"] = ll
@@ -857,12 +900,64 @@ func (p *Panel) routes() map[string]handler {
 			})
 		},
 		"POST /node/add": func(r *http.Request, in map[string]json.RawMessage) (any, error) {
-			n, err := linkToNode(strings.TrimSpace(gets(in, "link")))
-			if err != nil {
-				return nil, err
+			var n Node
+			var err error
+			if rawM, ok := in["manual"]; ok && len(rawM) > 2 && strings.TrimSpace(string(rawM)) != "null" {
+				var fm struct {
+					Type     string `json:"type"`
+					Name     string `json:"name"`
+					Server   string `json:"server"`
+					Port     int    `json:"port"`
+					Username string `json:"username"`
+					Password string `json:"password"`
+					TLS      bool   `json:"tls"`
+				}
+				if err := json.Unmarshal(rawM, &fm); err != nil {
+					return nil, fmt.Errorf("落地节点参数无效")
+				}
+				fm.Server = strings.TrimSpace(fm.Server)
+				fm.Type = strings.ToLower(strings.TrimSpace(fm.Type))
+				if fm.Server == "" || fm.Port < 1 || fm.Port > 65535 {
+					return nil, fmt.Errorf("请填写有效的服务器地址与端口（1–65535）")
+				}
+				ob := M{"server": fm.Server, "server_port": fm.Port}
+				switch fm.Type {
+				case "socks", "socks5":
+					ob["type"] = "socks"
+					ob["version"] = "5"
+				case "http", "https":
+					ob["type"] = "http"
+					if fm.Type == "https" || fm.TLS {
+						ob["tls"] = M{"enabled": true}
+					}
+				default:
+					return nil, fmt.Errorf("表单模式仅支持 SOCKS5 / HTTP(S)，其他协议请使用分享链接")
+				}
+				if fm.Username != "" {
+					ob["username"] = fm.Username
+				}
+				if fm.Password != "" {
+					ob["password"] = fm.Password
+				}
+				nm := strings.TrimSpace(fm.Name)
+				if nm == "" {
+					nm = fmt.Sprintf("%s-%s:%d", strings.ToUpper(ob["type"].(string)), fm.Server, fm.Port)
+				}
+				n = Node{Name: nm, Outbound: ob}
+			} else {
+				n, err = linkToNode(strings.TrimSpace(gets(in, "link")))
+				if err != nil {
+					return nil, err
+				}
 			}
 			if nm := strings.TrimSpace(gets(in, "name")); nm != "" {
 				n.Name = nm
+			}
+			if dt := strings.TrimSpace(gets(in, "detour")); dt != "" {
+				if n.Outbound == nil {
+					n.Outbound = M{}
+				}
+				n.Outbound["detour"] = dt
 			}
 			n.Source = "manual"
 			if _, dup := nodeMap(d.conf())[n.Name]; dup {
@@ -878,6 +973,52 @@ func (p *Panel) routes() map[string]handler {
 				m["nodes"] = append(nodes, n)
 				return nil
 			})
+		},
+		"POST /node/detour": func(r *http.Request, in map[string]json.RawMessage) (any, error) {
+			name, detour := strings.TrimSpace(gets(in, "name")), strings.TrimSpace(gets(in, "detour"))
+			if name == "" {
+				return nil, fmt.Errorf("缺少节点名")
+			}
+			desc := fmt.Sprintf("节点「%s」取消链式代理", name)
+			if detour != "" {
+				desc = fmt.Sprintf("节点「%s」链式前置 → %s", name, detour)
+			}
+			return nil, d.applyEdit(applyOpts{desc: desc}, func(m map[string]any) error {
+				nodes, _ := m["nodes"].([]any)
+				for _, x := range nodes {
+					nm, ok := x.(map[string]any)
+					if !ok || nm["name"] != name {
+						continue
+					}
+					ob, _ := nm["outbound"].(map[string]any)
+					if ob == nil {
+						return fmt.Errorf("节点出站配置缺失")
+					}
+					if detour == "" {
+						delete(ob, "detour")
+					} else {
+						ob["detour"] = detour
+					}
+					return nil
+				}
+				return fmt.Errorf("没有节点 %q", name)
+			})
+		},
+		"POST /node/share": func(r *http.Request, in map[string]json.RawMessage) (any, error) {
+			name := strings.TrimSpace(gets(in, "name"))
+			c := d.conf()
+			n, ok := nodeMap(c)[name]
+			if !ok {
+				return nil, fmt.Errorf("没有节点 %q", name)
+			}
+			link, err := nodeToShareLink(n)
+			if err != nil {
+				return nil, err
+			}
+			return map[string]any{"name": n.Name, "type": n.Type(), "link": link, "detour": n.Detour()}, nil
+		},
+		"POST /healthcheck": func(r *http.Request, _ map[string]json.RawMessage) (any, error) {
+			return d.healthCheck(), nil
 		},
 		"POST /node/delete": func(r *http.Request, in map[string]json.RawMessage) (any, error) {
 			name := gets(in, "name")
@@ -1071,6 +1212,14 @@ func (p *Panel) routes() map[string]handler {
 			return d.subs.Apply(geti(in, "index"), false)
 		},
 		"POST /rulesets/update": func(r *http.Request, in map[string]json.RawMessage) (any, error) {
+			target := gets(in, "target")
+			if getb(in, "async") {
+				jobs, err := d.rsm.StartBuiltin(target)
+				if err != nil {
+					return nil, err
+				}
+				return map[string]any{"ok": true, "async": true, "jobs": jobs}, nil
+			}
 			if err := updateRules(d.conf(), true); err != nil {
 				return nil, err
 			}
@@ -1150,6 +1299,7 @@ type nodeView struct {
 	Name   string      `json:"name"`
 	Type   string      `json:"type"`
 	Source string      `json:"source"`
+	Detour string      `json:"detour,omitempty"` // 链式代理前置出站
 	Egress *Egress     `json:"egress,omitempty"` // M7：自动测得的出口
 	EgPend bool        `json:"eg_pending,omitempty"`
 	MTU    *bool       `json:"mtu,omitempty"` // 仅 hy2
@@ -1177,7 +1327,7 @@ func (p *Panel) state() map[string]any {
 	}
 	var nv []nodeView
 	for _, n := range c.Nodes {
-		v := nodeView{Name: n.Name, Type: n.Type(), Source: n.Source}
+		v := nodeView{Name: n.Name, Type: n.Type(), Source: n.Source, Detour: n.Detour()}
 		if d.egress != nil {
 			if e, ok, pend := d.egress.get(n.Name); ok {
 				ee := e
@@ -1224,10 +1374,26 @@ func (p *Panel) state() map[string]any {
 		gv = append(gv, v)
 	}
 	rs := map[string]int64{}
+	type builtinRSV struct {
+		File        string   `json:"file"`
+		URLs        []string `json:"urls"`
+		DefaultURLs []string `json:"default_urls"`
+		Custom      bool     `json:"custom"`
+		Updated     int64    `json:"updated"`
+		Size        int64    `json:"size"`
+		UpdateDays  int      `json:"update_days"`
+	}
+	var brs []builtinRSV
 	for _, f := range []string{"geosite-cn.srs", "geoip-cn.srs"} {
-		if st, err := os.Stat(filepath.Join(c.RuleSets.Dir, f)); err == nil {
-			rs[f] = st.ModTime().Unix()
+		urls := builtinRSURLs(c, f)
+		defs := builtinRSDefaults(f)
+		item := builtinRSV{File: f, URLs: urls, DefaultURLs: defs, Custom: !sameURLList(urls, defs), UpdateDays: c.RuleSets.UpdateDays}
+		if fi, err := os.Stat(filepath.Join(c.RuleSets.Dir, f)); err == nil {
+			rs[f] = fi.ModTime().Unix()
+			item.Updated = fi.ModTime().Unix()
+			item.Size = fi.Size()
 		}
+		brs = append(brs, item)
 	}
 	subs := c.Subs
 	if subs == nil {
@@ -1241,12 +1407,12 @@ func (p *Panel) state() map[string]any {
 		"version": tlVersion, "enabled": c.Enabled, "mode": mode, "fallback": d.fallback.Load(), "core_up": d.coreUp.Load(),
 		"core_restarts": d.coreRestarts.Load(),
 		"main_group":    c.MainGroup, "groups": gv, "nodes": nv, "rules": rules,
-		"guest": c.Guest, "devices": c.Devices, "subs": subs, "rulesets": rs,
+		"guest": c.Guest, "devices": c.Devices, "subs": subs, "rulesets": rs, "builtin_rulesets": brs,
 		"watchdog": c.Watchdog, "events": d.events.recent(60), "auto": autoViewD(d, c),
 		"optimize": map[string]any{"sqm": c.SQM, "kernel_cn_bypass": c.KernelCNBypass == nil || *c.KernelCNBypass, "block_quic": c.BlockQUIC, "direct_connect_timeout_s": c.DirectTimeoutS, "kernel_conn_log": kernLogOn(c), "kern": d.kern.stats(), "core_mem_limit_mb": coreMemLimitMB(c),
 			"cn4_count": len(loadCN4(c.RuleSets.Dir)), "sqm_available": fileExists(d.sqmScript)},
 		"notify": notifyView(c.Notify),
-		"basic":  map[string]any{"lan_iface": c.LAN.Iface, "tproxy_port": c.TProxyPort, "dns_cn": c.DNS.CN, "dns_foreign": c.DNS.Foreign, "mixed": c.MixedListen, "log_level": c.LogLevel},
+		"basic":  map[string]any{"lan_iface": c.LAN.Iface, "tproxy_port": c.TProxyPort, "dns_cn": c.DNS.CN, "dns_foreign": c.DNS.Foreign, "dns_optimistic": c.dnsOptimistic(), "dns_cache_capacity": c.DNS.CacheCapacity, "dns_hosts": nonNilMap(c.DNS.Hosts), "mixed": c.MixedListen, "log_level": c.LogLevel},
 		"rss":    map[string]int64{"core": procRSS(d.corePid()), "daemon": procRSS(os.Getpid())},
 		"import": map[string]any{"exclude": c.importExclude(), "default_exclude": defaultImportExclude, "egress_probe": c.egressAuto()},
 	}
@@ -1263,6 +1429,11 @@ func (p *Panel) state() map[string]any {
 	if d.subs != nil {
 		st["sub_live"] = d.subs.LiveSnapshot()
 	}
+	if d.rsm != nil {
+		if jobs := d.rsm.Snapshot(); len(jobs) > 0 {
+			st["rs_jobs"] = jobs
+		}
+	}
 	return st
 }
 
@@ -1271,6 +1442,11 @@ func (p *Panel) live() map[string]any {
 	res := map[string]any{"traffic": pts, "fresh": ok, "fallback": p.d.fallback.Load(), "core_up": p.d.coreUp.Load(), "enabled": p.d.conf().Enabled}
 	if p.d.subs != nil {
 		res["sub_live"] = p.d.subs.LiveSnapshot()
+	}
+	if p.d.rsm != nil {
+		if jobs := p.d.rsm.Snapshot(); len(jobs) > 0 {
+			res["rs_jobs"] = jobs
+		}
 	}
 	return res
 }

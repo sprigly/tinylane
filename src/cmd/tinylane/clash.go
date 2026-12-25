@@ -156,7 +156,37 @@ func clashToSB(p map[string]any) (M, string, error) {
 		if boolean(p, "udp-over-tcp") {
 			ob["udp_over_tcp"] = true
 		}
+		if dp := firstNonEmpty(str(p, "dialer-proxy"), str(p, "detour")); dp != "" {
+			ob["detour"] = dp
+		}
 		return ob, "", nil
+	case "socks5", "socks":
+		ob["type"] = "socks"
+		ob["version"] = "5"
+		if u := str(p, "username"); u != "" {
+			ob["username"] = u
+		}
+		if pw := str(p, "password"); pw != "" {
+			ob["password"] = pw
+		}
+		if boolean(p, "udp-over-tcp") {
+			ob["udp_over_tcp"] = true
+		}
+		if dp := firstNonEmpty(str(p, "dialer-proxy"), str(p, "detour")); dp != "" {
+			ob["detour"] = dp
+		}
+		return ob, "", nil
+	case "http", "https":
+		ob["type"] = "http"
+		if u := str(p, "username"); u != "" {
+			ob["username"] = u
+		}
+		if pw := str(p, "password"); pw != "" {
+			ob["password"] = pw
+		}
+		if typ == "https" {
+			tlsOn = true
+		}
 	case "tuic":
 		ob["type"] = "tuic"
 		ob["uuid"] = str(p, "uuid")
@@ -280,10 +310,13 @@ func clashToSB(p map[string]any) (M, string, error) {
 		}
 		ob["tls"] = t
 	}
+	if dp := firstNonEmpty(str(p, "dialer-proxy"), str(p, "detour")); dp != "" {
+		ob["detour"] = dp
+	}
 	return ob, sni, nil
 }
 
-// 合并：替换 source=clash 的旧节点，保留手动节点；同名节点保留用户设过的 mtu_fix。
+// 合并：替换 source=clash 的旧节点，保留手动节点；同名节点保留用户设过的 mtu_fix 与 detour。
 func mergeNodes(old []Node, imported []Node) []Node {
 	prev := map[string]Node{}
 	for _, n := range old {
@@ -294,6 +327,9 @@ func mergeNodes(old []Node, imported []Node) []Node {
 	for _, n := range imported {
 		if p, ok := prev[n.Name]; ok {
 			n.MTUFix = p.MTUFix
+			if n.Detour() == "" && p.Detour() != "" && n.Outbound != nil {
+				n.Outbound["detour"] = p.Detour()
+			}
 		}
 		seen[n.Name] = true
 		out = append(out, n)

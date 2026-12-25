@@ -17,8 +17,10 @@ import (
 	"github.com/sagernet/sing-box/protocol/direct"
 	"github.com/sagernet/sing-box/protocol/group"
 	"github.com/sagernet/sing-box/protocol/hysteria2"
+	sbhttp "github.com/sagernet/sing-box/protocol/http"
 	"github.com/sagernet/sing-box/protocol/mixed"
 	"github.com/sagernet/sing-box/protocol/redirect"
+	"github.com/sagernet/sing-box/protocol/socks"
 	"github.com/sagernet/sing-box/protocol/vless"
 	"github.com/sagernet/sing-box/protocol/shadowsocks"
 	"github.com/sagernet/sing-box/protocol/trojan"
@@ -55,6 +57,8 @@ func OutboundRegistry() *outbound.Registry {
 	vmess.RegisterOutbound(r)
 	tuic.RegisterOutbound(r)
 	anytls.RegisterOutbound(r)
+	socks.RegisterOutbound(r)
+	sbhttp.RegisterOutbound(r)
 	return r
 }
 

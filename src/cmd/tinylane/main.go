@@ -30,7 +30,7 @@ import (
 	"github.com/sagernet/sing/service"
 )
 
-const tlVersion = "0.5.0"
+var tlVersion = "0.6.0-alpha.0"
 
 func usage() {
 	fmt.Fprintf(os.Stderr, `tinylane %s (sing-box %s)

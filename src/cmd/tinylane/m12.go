@@ -9,6 +9,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -16,10 +17,17 @@ import (
 	"net/http"
 	"net/netip"
 	"net/url"
+	"os"
+	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/sagernet/sing-box/common/srs"
+	"github.com/sagernet/sing-box/option"
+	sjson "github.com/sagernet/sing/common/json"
 )
 
 func (d *Daemon) baseCtx() context.Context {
@@ -87,6 +95,390 @@ func renameGroupRefs(m map[string]any, oldName, newName string) {
 			}
 		}
 	}
+	if ns, ok := m["nodes"].([]any); ok {
+		for _, x := range ns {
+			nm, _ := x.(map[string]any)
+			if nm == nil {
+				continue
+			}
+			if ob, _ := nm["outbound"].(map[string]any); ob != nil && ob["detour"] == oldName {
+				ob["detour"] = newName
+			}
+		}
+	}
+}
+
+func nonNilMap(m map[string]string) map[string]string {
+	if m == nil {
+		return map[string]string{}
+	}
+	return m
+}
+
+// ---------------- 节点分享链接导出（按需生成，/state 不暴露密码） ----------------
+
+func nodeToShareLink(n Node) (string, error) {
+	ob := n.Outbound
+	if ob == nil {
+		return "", fmt.Errorf("节点配置为空")
+	}
+	typ := strings.ToLower(str(ob, "type"))
+	srv := str(ob, "server")
+	port := num(ob, "server_port")
+	if srv == "" || port <= 0 {
+		return "", fmt.Errorf("节点缺少服务器地址或端口")
+	}
+	hostPort := net.JoinHostPort(srv, strconv.Itoa(port))
+	frag := url.QueryEscape(n.Name)
+	q := url.Values{}
+	addTLS := func() {
+		tm, _ := ob["tls"].(map[string]any)
+		if tm == nil || !boolean(tm, "enabled") {
+			return
+		}
+		if sni := str(tm, "server_name"); sni != "" {
+			q.Set("sni", sni)
+		}
+		if boolean(tm, "insecure") {
+			q.Set("insecure", "1")
+		}
+		if alpn := strList(tm["alpn"]); len(alpn) > 0 {
+			q.Set("alpn", strings.Join(alpn, ","))
+		}
+		if um, _ := tm["utls"].(map[string]any); um != nil && boolean(um, "enabled") {
+			if fp := str(um, "fingerprint"); fp != "" {
+				q.Set("fp", fp)
+			}
+		}
+		if rm, _ := tm["reality"].(map[string]any); rm != nil && boolean(rm, "enabled") {
+			q.Set("security", "reality")
+			if pk := str(rm, "public_key"); pk != "" {
+				q.Set("pbk", pk)
+			}
+			if sid := str(rm, "short_id"); sid != "" {
+				q.Set("sid", sid)
+			}
+		} else {
+			q.Set("security", "tls")
+		}
+	}
+	addTransport := func() {
+		tr, _ := ob["transport"].(map[string]any)
+		if tr == nil {
+			return
+		}
+		tt := str(tr, "type")
+		if tt == "" {
+			return
+		}
+		q.Set("type", tt)
+		switch tt {
+		case "ws":
+			if pa := str(tr, "path"); pa != "" {
+				q.Set("path", pa)
+			}
+			if hdr, _ := tr["headers"].(map[string]any); hdr != nil {
+				if h := firstNonEmpty(str(hdr, "Host"), str(hdr, "host")); h != "" {
+					q.Set("host", h)
+				}
+			}
+		case "grpc":
+			if sn := str(tr, "service_name"); sn != "" {
+				q.Set("serviceName", sn)
+			}
+		case "httpupgrade", "http":
+			if pa := str(tr, "path"); pa != "" {
+				q.Set("path", pa)
+			}
+			if hs := strList(tr["host"]); len(hs) > 0 {
+				q.Set("host", hs[0])
+			} else if h := str(tr, "host"); h != "" {
+				q.Set("host", h)
+			}
+		}
+	}
+	if dt := n.Detour(); dt != "" {
+		q.Set("detour", dt)
+	}
+	encodeQS := func() string {
+		if len(q) == 0 {
+			return ""
+		}
+		return "?" + q.Encode()
+	}
+
+	switch typ {
+	case "vless":
+		q.Set("encryption", "none")
+		if f := str(ob, "flow"); f != "" {
+			q.Set("flow", f)
+		}
+		addTransport()
+		addTLS()
+		return fmt.Sprintf("vless://%s@%s%s#%s", url.PathEscape(str(ob, "uuid")), hostPort, encodeQS(), frag), nil
+	case "hysteria2":
+		addTLS()
+		q.Del("security")
+		if om, _ := ob["obfs"].(map[string]any); om != nil && str(om, "type") != "" {
+			q.Set("obfs", str(om, "type"))
+			if pw := str(om, "password"); pw != "" {
+				q.Set("obfs-password", pw)
+			}
+		}
+		return fmt.Sprintf("hysteria2://%s@%s%s#%s", url.PathEscape(str(ob, "password")), hostPort, encodeQS(), frag), nil
+	case "trojan":
+		addTransport()
+		addTLS()
+		return fmt.Sprintf("trojan://%s@%s%s#%s", url.PathEscape(str(ob, "password")), hostPort, encodeQS(), frag), nil
+	case "shadowsocks":
+		cred := base64.RawURLEncoding.EncodeToString([]byte(str(ob, "method") + ":" + str(ob, "password")))
+		return fmt.Sprintf("ss://%s@%s%s#%s", cred, hostPort, encodeQS(), frag), nil
+	case "vmess":
+		vm := map[string]any{
+			"v": "2", "ps": n.Name, "add": srv, "port": strconv.Itoa(port),
+			"id": str(ob, "uuid"), "aid": strconv.Itoa(num(ob, "alter_id")),
+			"scy": firstNonEmpty(str(ob, "security"), "auto"), "net": "tcp", "type": "none",
+		}
+		if tr, _ := ob["transport"].(map[string]any); tr != nil {
+			vm["net"] = firstNonEmpty(str(tr, "type"), "tcp")
+			if pa := str(tr, "path"); pa != "" {
+				vm["path"] = pa
+			}
+			if hdr, _ := tr["headers"].(map[string]any); hdr != nil {
+				if h := firstNonEmpty(str(hdr, "Host"), str(hdr, "host")); h != "" {
+					vm["host"] = h
+				}
+			}
+		}
+		if tm, _ := ob["tls"].(map[string]any); tm != nil && boolean(tm, "enabled") {
+			vm["tls"] = "tls"
+			if sni := str(tm, "server_name"); sni != "" {
+				vm["sni"] = sni
+			}
+		}
+		b, _ := json.Marshal(vm)
+		return "vmess://" + base64.StdEncoding.EncodeToString(b), nil
+	case "tuic":
+		addTLS()
+		q.Del("security")
+		if cc := str(ob, "congestion_control"); cc != "" {
+			q.Set("congestion_control", cc)
+		}
+		if um := str(ob, "udp_relay_mode"); um != "" {
+			q.Set("udp_relay_mode", um)
+		}
+		return fmt.Sprintf("tuic://%s:%s@%s%s#%s", url.PathEscape(str(ob, "uuid")), url.PathEscape(str(ob, "password")), hostPort, encodeQS(), frag), nil
+	case "anytls":
+		addTLS()
+		q.Del("security")
+		return fmt.Sprintf("anytls://%s@%s%s#%s", url.PathEscape(str(ob, "password")), hostPort, encodeQS(), frag), nil
+	case "socks":
+		auth := ""
+		if u := str(ob, "username"); u != "" {
+			auth = url.UserPassword(u, str(ob, "password")).String() + "@"
+		}
+		return fmt.Sprintf("socks5://%s%s%s#%s", auth, hostPort, encodeQS(), frag), nil
+	case "http":
+		scheme := "http"
+		if tm, _ := ob["tls"].(map[string]any); tm != nil && boolean(tm, "enabled") {
+			scheme = "https"
+		}
+		auth := ""
+		if u := str(ob, "username"); u != "" {
+			auth = url.UserPassword(u, str(ob, "password")).String() + "@"
+		}
+		return fmt.Sprintf("%s://%s%s%s#%s", scheme, auth, hostPort, encodeQS(), frag), nil
+	default:
+		return "", fmt.Errorf("暂不支持导出 %s 协议分享链接", typ)
+	}
+}
+
+// ---------------- 一键网络体检（按需并发探测 · 零常驻内存） ----------------
+
+type healthItem struct {
+	K      string `json:"k"`
+	Name   string `json:"name"`
+	Status string `json:"status"` // ok | warn | bad
+	Detail string `json:"detail"`
+	MS     int64  `json:"ms,omitempty"`
+}
+
+func (d *Daemon) healthCheck() map[string]any {
+	c := d.conf()
+	ctx, cancel := context.WithTimeout(d.baseCtx(), 6*time.Second)
+	defer cancel()
+
+	mainNode := ""
+	if c.MainGroup != "" {
+		var proxies struct {
+			Proxies map[string]clashProxy `json:"proxies"`
+		}
+		if d.clash().doCtx(ctx, 1500*time.Millisecond, "GET", "/proxies", nil, &proxies) == nil {
+			mainNode = proxies.Proxies[c.MainGroup].Now
+		}
+	}
+
+	items := make([]healthItem, 5)
+	var wg sync.WaitGroup
+	wg.Add(5)
+
+	// 1. 国内直连连通性
+	go func() {
+		defer wg.Done()
+		dnsIP := "223.5.5.5"
+		if len(c.DNS.CN) > 0 && net.ParseIP(c.DNS.CN[0]) != nil {
+			dnsIP = c.DNS.CN[0]
+		}
+		cl := httpClientDirect(dnsIP)
+		cl.Timeout = 4 * time.Second
+		t0 := time.Now()
+		req, _ := http.NewRequestWithContext(ctx, "GET", "http://connectivitycheck.platform.hicloud.com/generate_204", nil)
+		resp, err := cl.Do(req)
+		ms := time.Since(t0).Milliseconds()
+		if err != nil {
+			items[0] = healthItem{K: "cn", Name: "国内直连", Status: "bad", Detail: "连接失败：" + hcShortErr(err)}
+			return
+		}
+		io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
+		resp.Body.Close()
+		st := "ok"
+		if ms > 400 {
+			st = "warn"
+		}
+		items[0] = healthItem{K: "cn", Name: "国内直连", Status: st, Detail: fmt.Sprintf("畅通 · %d ms", ms), MS: ms}
+	}()
+
+	// 2. 海外代理连通性（经当前主线路）
+	go func() {
+		defer wg.Done()
+		if !c.Enabled || c.Mode == "direct" {
+			items[1] = healthItem{K: "proxy", Name: "海外代理", Status: "warn", Detail: "代理未启用或处于全局直连"}
+			return
+		}
+		if mainNode == "" || mainNode == "direct" || mainNode == "block" {
+			items[1] = healthItem{K: "proxy", Name: "海外代理", Status: "bad", Detail: "主线路暂无可用节点"}
+			return
+		}
+		t0 := time.Now()
+		var res struct {
+			Delay int `json:"delay"`
+		}
+		err := d.clash().doCtx(ctx, 4500*time.Millisecond, "GET",
+			"/proxies/"+url.PathEscape(mainNode)+"/delay?timeout=4000&url="+url.QueryEscape("https://www.gstatic.com/generate_204"),
+			nil, &res)
+		ms := int64(res.Delay)
+		if ms <= 0 {
+			ms = time.Since(t0).Milliseconds()
+		}
+		if err != nil || res.Delay <= 0 {
+			items[1] = healthItem{K: "proxy", Name: "海外代理", Status: "bad", Detail: mainNode + " 不可达"}
+			return
+		}
+		st := "ok"
+		if ms > 600 {
+			st = "warn"
+		}
+		items[1] = healthItem{K: "proxy", Name: "海外代理", Status: st, Detail: fmt.Sprintf("%s · %d ms", mainNode, ms), MS: ms}
+	}()
+
+	// 3. 本地 DNS 响应（127.0.0.1:DNSPort）
+	go func() {
+		defer wg.Done()
+		if c.DNSPort <= 0 {
+			items[2] = healthItem{K: "dns", Name: "本地 DNS", Status: "warn", Detail: "未启用本地 DNS"}
+			return
+		}
+		res := &net.Resolver{
+			PreferGo: true,
+			Dial: func(ctx context.Context, network, _ string) (net.Conn, error) {
+				return (&net.Dialer{Timeout: 2 * time.Second}).DialContext(ctx, "udp", fmt.Sprintf("127.0.0.1:%d", c.DNSPort))
+			},
+		}
+		t0 := time.Now()
+		ips, err := res.LookupIP(ctx, "ip4", "www.baidu.com")
+		ms := time.Since(t0).Milliseconds()
+		if err != nil || len(ips) == 0 {
+			items[2] = healthItem{K: "dns", Name: "本地 DNS", Status: "bad", Detail: "解析失败：" + hcShortErr(err)}
+			return
+		}
+		opt := ""
+		if c.dnsOptimistic() {
+			opt = " · 乐观缓存开"
+		}
+		st := "ok"
+		if ms > 250 {
+			st = "warn"
+		}
+		items[2] = healthItem{K: "dns", Name: "本地 DNS", Status: st, Detail: fmt.Sprintf("正常 · %d ms%s", ms, opt), MS: ms}
+	}()
+
+	// 4. 当前主线路出口信息
+	go func() {
+		defer wg.Done()
+		if mainNode == "" {
+			items[3] = healthItem{K: "egress", Name: "主线路出口", Status: "warn", Detail: "暂无活动节点"}
+			return
+		}
+		if d.egress != nil {
+			if e, ok, _ := d.egress.get(mainNode); ok && e.IP != "" {
+				parts := []string{}
+				if e.CC != "" {
+					parts = append(parts, e.CC)
+				}
+				parts = append(parts, e.IP)
+				if e.Org != "" {
+					parts = append(parts, e.Org)
+				}
+				items[3] = healthItem{K: "egress", Name: "主线路出口", Status: "ok", Detail: strings.Join(parts, " · ")}
+				return
+			}
+		}
+		items[3] = healthItem{K: "egress", Name: "主线路出口", Status: "warn", Detail: mainNode + "（尚未测出出口 IP）"}
+	}()
+
+	// 5. 路由器内存与内核健康
+	go func() {
+		defer wg.Done()
+		availMB := memAvailableMB()
+		coreMB := procRSS(d.corePid()) / (1 << 20)
+		if !d.coreUp.Load() {
+			items[4] = healthItem{K: "sys", Name: "系统与内存", Status: "bad", Detail: "代理内核未运行"}
+			return
+		}
+		if d.fallback.Load() {
+			items[4] = healthItem{K: "sys", Name: "系统与内存", Status: "bad", Detail: "已触发自保直连模式"}
+			return
+		}
+		st := "ok"
+		if availMB >= 0 && availMB < 35 {
+			st = "bad"
+		} else if availMB >= 0 && availMB < 55 {
+			st = "warn"
+		}
+		if availMB >= 0 {
+			items[4] = healthItem{K: "sys", Name: "系统与内存", Status: st, Detail: fmt.Sprintf("可用 %d MB · 内核 %d MB", availMB, coreMB)}
+		} else {
+			items[4] = healthItem{K: "sys", Name: "系统与内存", Status: "ok", Detail: fmt.Sprintf("内核正常 · %d MB", coreMB)}
+		}
+	}()
+
+	wg.Wait()
+	return map[string]any{
+		"checked_at": time.Now().Unix(),
+		"main_node":  mainNode,
+		"items":      items,
+	}
+}
+
+func hcShortErr(err error) string {
+	if err == nil {
+		return ""
+	}
+	s := err.Error()
+	if len(s) > 48 {
+		s = s[:48] + "…"
+	}
+	return s
 }
 
 func (p *Panel) routesM12() map[string]handler {
@@ -253,7 +645,7 @@ func (d *Daemon) diagnose(rawHost, srcIP string) (map[string]any, error) {
 			}
 		}
 	}
-	ruleName, outbound := diagnoseRule(c, host, ips, srcIP, srcMAC, cnHit)
+	ruleName, outbound, skippedRS := diagnoseRuleEx(c, host, ips, srcIP, srcMAC, cnHit)
 
 	// 查询当前 clash 实际运行模式与出口组的当前节点
 	node := ""
@@ -268,12 +660,6 @@ func (d *Daemon) diagnose(rawHost, srcIP string) (map[string]any, error) {
 		}
 	}
 	cnBypass := c.Mode == "rule" && (c.KernelCNBypass == nil || *c.KernelCNBypass) && cnHit && outbound == "direct"
-	var customRS []string
-	for _, r := range c.CustomRuleSets {
-		if !r.Disabled && fileExists(customRSPath(c, r)) {
-			customRS = append(customRS, r.Name)
-		}
-	}
 	return map[string]any{
 		"host":       host,
 		"ips":        ips,
@@ -284,7 +670,8 @@ func (d *Daemon) diagnose(rawHost, srcIP string) (map[string]any, error) {
 		"rule":       ruleName,
 		"outbound":   outbound,
 		"node":       node,
-		"custom_rs":  customRS,
+		"rs_checked": true,
+		"skipped_rs": skippedRS,
 		"block_quic": c.BlockQUIC,
 	}, nil
 }
@@ -313,24 +700,29 @@ func anyInCIDRs(ips, cidrs []string) bool {
 	return false
 }
 
-// diagnoseRule：按 gen.go 路由顺序精确模拟规则匹配（自定义规则集由内核 .srs 匹配，单独在界面标注）。
+// diagnoseRule：按 gen.go 路由顺序精确模拟规则匹配（含按需解析 .srs / .json 规则集与 geosite-cn.srs，零常驻内存）。
 func diagnoseRule(c *Config, host string, ips []string, srcIP, srcMAC string, cnHit bool) (string, string) {
+	rule, out, _ := diagnoseRuleEx(c, host, ips, srcIP, srcMAC, cnHit)
+	return rule, out
+}
+
+func diagnoseRuleEx(c *Config, host string, ips []string, srcIP, srcMAC string, cnHit bool) (string, string, []string) {
 	// 1. 私有 / 局域网 / 永久绕过
 	if host == "localhost" || strings.HasSuffix(host, ".lan") || strings.HasSuffix(host, ".local") || strings.HasSuffix(host, ".localhost") {
-		return "内置规则：局域网域名", "direct"
+		return "内置规则：局域网域名", "direct", nil
 	}
 	for _, s := range ips {
 		if a, err := netip.ParseAddr(s); err == nil && (a.IsPrivate() || a.IsLoopback() || a.IsLinkLocalUnicast()) {
-			return "内置规则：私有 / 局域网 IP", "direct"
+			return "内置规则：私有 / 局域网 IP", "direct", nil
 		}
 	}
 	if anyInCIDRs(ips, append(append([]string{}, c.AlwaysBypass.CIDR...), c.LAN.CIDR...)) {
-		return "内置规则：局域网 / 永久绕过段", "direct"
+		return "内置规则：局域网 / 永久绕过段", "direct", nil
 	}
 	// 2. 访客直连
 	if srcIP != "" && c.Guest.DirectOnly {
 		if anyInCIDRs([]string{srcIP}, c.Guest.IPs) || (srcMAC != "" && indexOf(lower(c.Guest.MACs), srcMAC) >= 0) {
-			return "访客策略：仅直连", "direct"
+			return "访客策略：仅直连", "direct", nil
 		}
 	}
 	// 3. 按设备直连 + 全局直连模式
@@ -344,15 +736,15 @@ func diagnoseRule(c *Config, host string, ips []string, srcIP, srcMAC string, cn
 		}
 	}
 	if devEntry != nil && devEntry.Mode == "direct" {
-		return "设备策略（" + devEntry.Name + "）：全局直连", "direct"
+		return "设备策略（" + devEntry.Name + "）：全局直连", "direct", nil
 	}
 	if c.Mode == "direct" {
-		return "全局运行模式：全局直连", "direct"
+		return "全局运行模式：全局直连", "direct", nil
 	}
 	// 4. 固定规则（pin）
 	for _, r := range c.Rules {
 		if !r.Disabled && r.Pin && matchCustomRule(r, host, ips, srcIP) {
-			return "固定规则：" + ruleDisp(r), r.Outbound
+			return "固定规则：" + ruleDisp(r), r.Outbound, nil
 		}
 	}
 	// 5. 设备全局 + 全局代理模式
@@ -361,23 +753,51 @@ func diagnoseRule(c *Config, host string, ips []string, srcIP, srcMAC string, cn
 		if g == "" {
 			g = c.GlobalGroup
 		}
-		return "设备策略（" + devEntry.Name + "）：全局代理", g
+		return "设备策略（" + devEntry.Name + "）：全局代理", g, nil
 	}
 	if c.Mode == "global" {
-		return "全局运行模式：全局代理", c.GlobalGroup
+		return "全局运行模式：全局代理", c.GlobalGroup, nil
 	}
 	// 6. 自定义规则
 	for _, r := range c.Rules {
 		if !r.Disabled && !r.Pin && matchCustomRule(r, host, ips, srcIP) {
-			return "自定义规则：" + ruleDisp(r), r.Outbound
+			return "自定义规则：" + ruleDisp(r), r.Outbound, nil
 		}
 	}
-	// 7. 国内域名 / 国内 IP
+	// 6.5 远程规则集（按列表顺序；与 gen.go 一致：在自定义规则之后、国内直连之前）
+	var skippedRS []string
+	var addrs []netip.Addr
+	for _, s := range ips {
+		if a, err := netip.ParseAddr(s); err == nil {
+			addrs = append(addrs, a)
+		}
+	}
+	for _, rs := range c.CustomRuleSets {
+		if rs.Disabled {
+			continue
+		}
+		hit, skipped := matchRuleSetFile(customRSPath(c, rs), rs.Format, host, addrs)
+		if skipped {
+			skippedRS = append(skippedRS, rs.Name)
+			continue
+		}
+		if hit {
+			return "规则集：" + rs.Name, rs.Outbound, skippedRS
+		}
+	}
+	// 7. 国内域名 / 国内 IP（.cn → geosite-cn.srs → geoip-cn.srs）
 	if host == "cn" || strings.HasSuffix(host, ".cn") {
-		return "内置规则：.cn 国内域名", "direct"
+		return "内置规则：.cn 国内域名", "direct", skippedRS
+	}
+	if c.RuleSets.Dir != "" {
+		if hit, skipped := matchRuleSetFile(filepath.Join(c.RuleSets.Dir, "geosite-cn.srs"), "binary", host, addrs); hit {
+			return "内置规则：geosite-cn（国内域名直连）", "direct", skippedRS
+		} else if skipped {
+			skippedRS = append(skippedRS, "geosite-cn.srs")
+		}
 	}
 	if cnHit {
-		return "内置规则：geoip:cn（国内 IP 直连）", "direct"
+		return "内置规则：geoip-cn（国内 IP 直连）", "direct", skippedRS
 	}
 	// 8. 设备=国内直连·国外走指定组
 	if devEntry != nil && devEntry.Mode == "intl" {
@@ -385,9 +805,142 @@ func diagnoseRule(c *Config, host string, ips []string, srcIP, srcMAC string, cn
 		if g == "" {
 			g = c.MainGroup
 		}
-		return "设备策略（" + devEntry.Name + "）：国外走指定组", g
+		return "设备策略（" + devEntry.Name + "）：国外走指定组", g, skippedRS
 	}
-	return "默认出口（未命中直连/自定义规则）", c.MainGroup
+	return "默认出口（未命中直连/自定义规则）", c.MainGroup, skippedRS
+}
+
+// matchRuleSetFile：按需解析本地 .srs / .json 规则集并匹配（零常驻内存；低内存下自动跳过 >512 KB 大文件防 OOM）。
+func matchRuleSetFile(path, format, host string, addrs []netip.Addr) (matched, skipped bool) {
+	fi, err := os.Stat(path)
+	if err != nil || fi.Size() == 0 || fi.Size() > 8<<20 {
+		return false, false
+	}
+	if fi.Size() > 512<<10 {
+		if av := memAvailableMB(); av >= 0 && av < 32 {
+			return false, true
+		}
+	}
+	var compat option.PlainRuleSetCompat
+	if format == "source" {
+		data, err := os.ReadFile(path)
+		if err != nil {
+			return false, false
+		}
+		compat, err = sjson.UnmarshalExtended[option.PlainRuleSetCompat](data)
+		if err != nil {
+			return false, false
+		}
+	} else {
+		f, err := os.Open(path)
+		if err != nil {
+			return false, false
+		}
+		compat, err = srs.Read(f, true)
+		f.Close()
+		if err != nil {
+			return false, false
+		}
+	}
+	plain, err := compat.Upgrade()
+	if err != nil {
+		return false, false
+	}
+	for _, r := range plain.Rules {
+		if matchHeadlessRule(r, host, addrs) {
+			return true, false
+		}
+	}
+	return false, false
+}
+
+func matchHeadlessRule(r option.HeadlessRule, host string, addrs []netip.Addr) bool {
+	if r.Type == "logical" {
+		lo := r.LogicalOptions
+		if len(lo.Rules) == 0 {
+			return false
+		}
+		isAnd := strings.EqualFold(lo.Mode, "and")
+		matched := isAnd
+		for _, sub := range lo.Rules {
+			h := matchHeadlessRule(sub, host, addrs)
+			if isAnd && !h {
+				matched = false
+				break
+			}
+			if !isAnd && h {
+				matched = true
+				break
+			}
+		}
+		if lo.Invert {
+			return !matched
+		}
+		return matched
+	}
+	o := r.DefaultOptions
+	hasDom := len(o.Domain)+len(o.DomainSuffix)+len(o.DomainKeyword)+len(o.DomainRegex) > 0
+	hasIP := len(o.IPCIDR) > 0
+	if !hasDom && !hasIP {
+		return false
+	}
+	domHit := false
+	if hasDom && host != "" {
+		for _, d := range o.Domain {
+			if strings.EqualFold(host, d) {
+				domHit = true
+				break
+			}
+		}
+		if !domHit {
+			for _, s := range o.DomainSuffix {
+				s = strings.ToLower(strings.TrimPrefix(s, "."))
+				if host == s || strings.HasSuffix(host, "."+s) {
+					domHit = true
+					break
+				}
+			}
+		}
+		if !domHit {
+			for _, k := range o.DomainKeyword {
+				if k != "" && strings.Contains(host, strings.ToLower(k)) {
+					domHit = true
+					break
+				}
+			}
+		}
+		if !domHit {
+			for _, re := range o.DomainRegex {
+				if rx, err := regexp.Compile(re); err == nil && rx.MatchString(host) {
+					domHit = true
+					break
+				}
+			}
+		}
+	}
+	ipHit := false
+	if hasIP && len(addrs) > 0 {
+		for _, cs := range o.IPCIDR {
+			p, err := parsePrefix(cs)
+			if err != nil {
+				continue
+			}
+			for _, a := range addrs {
+				if p.Contains(a) {
+					ipHit = true
+					break
+				}
+			}
+			if ipHit {
+				break
+			}
+		}
+	}
+	matched := (!hasDom || domHit) && (!hasIP || ipHit)
+	if o.Invert {
+		return !matched
+	}
+	return matched
 }
 
 func ruleDisp(r Rule) string {
