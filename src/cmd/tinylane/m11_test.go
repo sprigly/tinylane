@@ -38,6 +38,7 @@ func TestM11VersionCompare(t *testing.T) {
 		{"0.6.0-alpha.1", "0.6.0-alpha.2", -1}, {"0.6.0-alpha.2", "0.6.0-alpha.10", -1},
 		{"0.6.0-alpha.10", "0.6.0-beta.1", -1}, {"0.6.0-beta.1", "0.6.0-rc.1", -1},
 		{"0.6.0-rc.1", "0.6.0", -1}, {"0.6.0", "0.6.1", -1}, {"0.5.1", "0.6.0-alpha.1", -1},
+		{"0.5.0", "0.5.1-beta1", -1}, {"0.5.1-beta1", "0.6.0-alpha.34", -1}, {"0.6.0-alpha.34", "0.6.0-beta1", -1},
 	}
 	for _, c := range cases {
 		if got := cmpVer(c.a, c.b); got != c.want {
@@ -877,5 +878,50 @@ func TestM11RollingPrereleaseAlphaAndChannelIsolation(t *testing.T) {
 	}
 	if err := verifySumsForRelease(sums, betaSig, false, stablePub, betaPub); err == nil {
 		t.Fatalf("正式版绝不能接受测试私钥签名")
+	}
+
+	// 4. 原子切换校验：新 Alpha 已传 .gz 与带版本号清单、但 .sig 尚未落盘时，必须仍选旧完整三件套；
+	//    新 .sig 落盘后立刻切到新版本且清单与签名严格匹配新版本号（绝不混配）
+	mkVersioned := func(ver string, withSig bool) []struct {
+		Name string `json:"name"`
+		Size int64  `json:"size"`
+		URL  string `json:"browser_download_url"`
+	} {
+		base := "tinylane-" + ver + "-linux-" + arch
+		out := []struct {
+			Name string `json:"name"`
+			Size int64  `json:"size"`
+			URL  string `json:"browser_download_url"`
+		}{
+			{Name: base, Size: 2048, URL: "http://example.invalid/" + base},
+			{Name: base + ".gz", Size: 1024, URL: "http://example.invalid/" + base + ".gz"},
+			{Name: "SHA256SUMS-" + ver + "-" + arch + ".txt", Size: 64, URL: "http://example.invalid/sums-" + ver},
+		}
+		if withSig {
+			out = append(out, struct {
+				Name string `json:"name"`
+				Size int64  `json:"size"`
+				URL  string `json:"browser_download_url"`
+			}{Name: "SHA256SUMS-" + ver + "-" + arch + ".txt.sig", Size: 88, URL: "http://example.invalid/sig-" + ver})
+		}
+		return out
+	}
+	midUpload := ghRelease{
+		Tag:        "Prerelease-Alpha",
+		Prerelease: true,
+		Assets:     append(mkVersioned("0.6.0-alpha.41", true), mkVersioned("0.6.0-alpha.42", false)...),
+	}
+	rMid := relFromGH(midUpload, arch)
+	if rMid.Ver != "0.6.0-alpha.41" || rMid.SumsURL != "http://example.invalid/sums-0.6.0-alpha.41" || rMid.SigURL != "http://example.invalid/sig-0.6.0-alpha.41" {
+		t.Fatalf("上传中途应保持旧完整版本 0.6.0-alpha.41：%+v", rMid)
+	}
+	doneUpload := ghRelease{
+		Tag:        "Prerelease-Alpha",
+		Prerelease: true,
+		Assets:     append(mkVersioned("0.6.0-alpha.41", true), mkVersioned("0.6.0-alpha.42", true)...),
+	}
+	rDone := relFromGH(doneUpload, arch)
+	if rDone.Ver != "0.6.0-alpha.42" || rDone.SumsURL != "http://example.invalid/sums-0.6.0-alpha.42" || rDone.SigURL != "http://example.invalid/sig-0.6.0-alpha.42" {
+		t.Fatalf("新签名落盘后应原子切至 0.6.0-alpha.42：%+v", rDone)
 	}
 }

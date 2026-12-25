@@ -17,6 +17,11 @@ permissions:
   contents: write
   checks: write
 
+# 按分支/Tag 串行排队，防止连续推送时旧构建晚于新构建完成而覆盖新包；正式版与 Tag 绝不中途取消
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
   test-and-build:
     runs-on: ubuntu-latest
@@ -138,25 +143,39 @@ jobs:
             *-alpha.*) ;;
             *) echo "跳过 Prerelease-Alpha：当前版本 $BUILD_VER 不是 -alpha.*"; exit 0 ;;
           esac
-          RELEASE_TAG="Prerelease-Alpha"
-          mkdir -p "$RUNNER_TEMP/alpha-dist"
-          cp "$RUNNER_TEMP/dist/tinylane-${BUILD_VER}-linux-${GOARCH}" \
-             "$RUNNER_TEMP/dist/tinylane-${BUILD_VER}-linux-${GOARCH}.gz" \
-             "$RUNNER_TEMP/dist/SHA256SUMS-${GOARCH}.txt" \
-             "$RUNNER_TEMP/alpha-dist/"
-          SIGN_STATUS="未附带签名（请配置 BETA_SIGN_KEY Secret）"
-          if [ -n "${BETA_SIGN_KEY:-}" ]; then
-            grep -q "\"$BETA_PUB_B64\"" src/cmd/tinylane/m11.go || { echo "::error::程序里的测试公钥和工作流不一致"; exit 1; }
-            printf '%s\n' "$BETA_SIGN_KEY" > "$RUNNER_TEMP/beta.key"
-            chmod 600 "$RUNNER_TEMP/beta.key"
-            openssl pkeyutl -sign -inkey "$RUNNER_TEMP/beta.key" -rawin -in "$RUNNER_TEMP/alpha-dist/SHA256SUMS-${GOARCH}.txt" | base64 -w0 > "$RUNNER_TEMP/alpha-dist/SHA256SUMS-${GOARCH}.txt.sig"
-            rm -f "$RUNNER_TEMP/beta.key"
-            { printf '\060\052\060\005\006\003\053\145\160\003\041\000'; echo "$BETA_PUB_B64" | base64 -d; } > "$RUNNER_TEMP/bpub.der"
-            openssl pkey -pubin -inform DER -in "$RUNNER_TEMP/bpub.der" -out "$RUNNER_TEMP/bpub.pem"
-            base64 -d "$RUNNER_TEMP/alpha-dist/SHA256SUMS-${GOARCH}.txt.sig" > "$RUNNER_TEMP/bsig.bin"
-            openssl pkeyutl -verify -pubin -inkey "$RUNNER_TEMP/bpub.pem" -rawin -in "$RUNNER_TEMP/alpha-dist/SHA256SUMS-${GOARCH}.txt" -sigfile "$RUNNER_TEMP/bsig.bin"
-            SIGN_STATUS="测试版专用 Ed25519 签名已校验（与正式版签名链严格分离）"
+          # 1. 禁止缺少测试签名私钥时发布未签名 Alpha
+          if [ -z "${BETA_SIGN_KEY:-}" ]; then
+            echo "::error::缺少测试签名私钥 BETA_SIGN_KEY，禁止发布未签名的 Prerelease-Alpha"
+            exit 1
           fi
+          # 2. 防止旧构建或手动重跑旧流水线覆盖 develop 更新后的构建
+          REMOTE_HEAD=$(git ls-remote origin refs/heads/develop | awk '{print $1}')
+          if [ -n "$REMOTE_HEAD" ] && [ "$REMOTE_HEAD" != "$GITHUB_SHA" ]; then
+            echo "develop 已推进至 ${REMOTE_HEAD::7}，跳过旧提交 ${SHORT_SHA} 的 Prerelease-Alpha 覆盖（Actions Artifact 已保留）"
+            exit 0
+          fi
+
+          RELEASE_TAG="Prerelease-Alpha"
+          BIN_NAME="tinylane-${BUILD_VER}-linux-${GOARCH}"
+          GZ_NAME="${BIN_NAME}.gz"
+          SUM_NAME="SHA256SUMS-${BUILD_VER}-${GOARCH}.txt"
+          SIG_NAME="${SUM_NAME}.sig"
+
+          mkdir -p "$RUNNER_TEMP/alpha-dist"
+          cp "$RUNNER_TEMP/dist/${BIN_NAME}" "$RUNNER_TEMP/dist/${GZ_NAME}" "$RUNNER_TEMP/alpha-dist/"
+          cp "$RUNNER_TEMP/dist/SHA256SUMS-${GOARCH}.txt" "$RUNNER_TEMP/alpha-dist/${SUM_NAME}"
+
+          # 3. 本地签名并用程序内嵌测试公钥验签（按版本号独立命名清单与签名，杜绝上传中途新清单配旧签名）
+          grep -q "\"$BETA_PUB_B64\"" src/cmd/tinylane/m11.go || { echo "::error::程序里的测试公钥和工作流不一致"; exit 1; }
+          printf '%s\n' "$BETA_SIGN_KEY" > "$RUNNER_TEMP/beta.key"
+          chmod 600 "$RUNNER_TEMP/beta.key"
+          openssl pkeyutl -sign -inkey "$RUNNER_TEMP/beta.key" -rawin -in "$RUNNER_TEMP/alpha-dist/${SUM_NAME}" | base64 -w0 > "$RUNNER_TEMP/alpha-dist/${SIG_NAME}"
+          rm -f "$RUNNER_TEMP/beta.key"
+          { printf '\060\052\060\005\006\003\053\145\160\003\041\000'; echo "$BETA_PUB_B64" | base64 -d; } > "$RUNNER_TEMP/bpub.der"
+          openssl pkey -pubin -inform DER -in "$RUNNER_TEMP/bpub.der" -out "$RUNNER_TEMP/bpub.pem"
+          base64 -d "$RUNNER_TEMP/alpha-dist/${SIG_NAME}" > "$RUNNER_TEMP/bsig.bin"
+          openssl pkeyutl -verify -pubin -inkey "$RUNNER_TEMP/bpub.pem" -rawin -in "$RUNNER_TEMP/alpha-dist/${SUM_NAME}" -sigfile "$RUNNER_TEMP/bsig.bin"
+          SIGN_STATUS="测试版专用 Ed25519 签名已校验（独立版本清单 ${SUM_NAME}，与正式版签名链严格分离）"
 
           LAST_STABLE=$(git tag -l 'v*.*.*' --sort=-v:refname | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | head -1 || true)
           if [ -n "$LAST_STABLE" ]; then
@@ -190,31 +209,28 @@ jobs:
           git tag -f "$RELEASE_TAG" "$GITHUB_SHA"
           git push -f origin "refs/tags/${RELEASE_TAG}"
 
-          # 先校验本地产物与签名完整，再采用「先上传新包 → 再原子切换清单/签名 → 最后清理旧包」策略，避免上传失败导致无包可更新
+          # 4. 严格原子切换：先上传新版本二进制/.gz 与独立版本清单，最后单独上传 .sig 作为原子提交点，
+          #    m11.go 仅在三件套齐备后才切到新版本；切换完成后再清理旧版本文件
           if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
-            # 1. 先上传带新版本号的二进制与 .gz（与旧文件名不冲突）
             gh release upload "$RELEASE_TAG" \
-              "$RUNNER_TEMP/alpha-dist/tinylane-${BUILD_VER}-linux-${GOARCH}" \
-              "$RUNNER_TEMP/alpha-dist/tinylane-${BUILD_VER}-linux-${GOARCH}.gz" \
+              "$RUNNER_TEMP/alpha-dist/${BIN_NAME}" \
+              "$RUNNER_TEMP/alpha-dist/${GZ_NAME}" \
+              "$RUNNER_TEMP/alpha-dist/${SUM_NAME}" \
               --clobber
-            # 2. 新包已就绪后再覆盖 SHA256SUMS 与 .sig（如果存在），并更新标题与说明
-            SUM_FILES=("$RUNNER_TEMP/alpha-dist/SHA256SUMS-${GOARCH}.txt")
-            [ -f "$RUNNER_TEMP/alpha-dist/SHA256SUMS-${GOARCH}.txt.sig" ] && SUM_FILES+=("$RUNNER_TEMP/alpha-dist/SHA256SUMS-${GOARCH}.txt.sig")
-            gh release upload "$RELEASE_TAG" "${SUM_FILES[@]}" --clobber
+            gh release upload "$RELEASE_TAG" "$RUNNER_TEMP/alpha-dist/${SIG_NAME}" --clobber
             gh release edit "$RELEASE_TAG" --prerelease --title "Prerelease-Alpha (v${BUILD_VER})" --notes-file "$RUNNER_TEMP/alpha-notes.md"
-            # 3. 确认 4 个最新资产全部就绪后，再清理过期的旧版本安装包
-            KEEP_BIN="tinylane-${BUILD_VER}-linux-${GOARCH}"
-            KEEP_GZ="tinylane-${BUILD_VER}-linux-${GOARCH}.gz"
-            KEEP_SUM="SHA256SUMS-${GOARCH}.txt"
-            KEEP_SIG="SHA256SUMS-${GOARCH}.txt.sig"
             gh api "repos/${GITHUB_REPOSITORY}/releases/tags/${RELEASE_TAG}" --jq '.assets[] | "\(.id)\t\(.name)"' | while IFS=$'\t' read -r aid aname; do
               case "$aname" in
-                "$KEEP_BIN"|"$KEEP_GZ"|"$KEEP_SUM"|"$KEEP_SIG") ;;
+                "$BIN_NAME"|"$GZ_NAME"|"$SUM_NAME"|"$SIG_NAME") ;;
                 *) gh api -X DELETE "repos/${GITHUB_REPOSITORY}/releases/assets/${aid}" >/dev/null ;;
               esac
             done
           else
-            gh release create "$RELEASE_TAG" "$RUNNER_TEMP"/alpha-dist/* \
+            gh release create "$RELEASE_TAG" \
+              "$RUNNER_TEMP/alpha-dist/${BIN_NAME}" \
+              "$RUNNER_TEMP/alpha-dist/${GZ_NAME}" \
+              "$RUNNER_TEMP/alpha-dist/${SUM_NAME}" \
+              "$RUNNER_TEMP/alpha-dist/${SIG_NAME}" \
               --target develop --prerelease \
               --title "Prerelease-Alpha (v${BUILD_VER})" \
               --notes-file "$RUNNER_TEMP/alpha-notes.md"

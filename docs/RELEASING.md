@@ -40,8 +40,9 @@
 
 2. **固定公开测试入口：`Prerelease-Alpha`**
    - 仅由 `develop` 分支的 `-alpha.*` 提交触发；`main.go` 写 `var tlVersion = "X.Y.Z-alpha.0"` 时，CI 自动注入单调递增的 `X.Y.Z-alpha.<run_number>`。
-   - 始终只维护一个固定 Pre-release（Tag：`Prerelease-Alpha`），每次构建严格遵循**「先完成构建与本地验签 → 先上传新包 → 原子切换校验清单与签名 → 确认无误后再清理旧包」**顺序，杜绝上传中途失败导致无包可更新，同时即使测试 30 次也保持 Releases 页面整洁。
-   - 面板开启「接收测试版推送」后，更新器自动从 `Prerelease-Alpha` 的安装包名解析真实 `X.Y.Z-alpha.N` 版本并支持一键更新（`0.5.0` 等旧版可通过一次无点号过渡包如 `v0.6.0-beta1` 在线平滑接入新更新器，无需 SSH）。
+   - 始终只维护一个固定 Pre-release（Tag：`Prerelease-Alpha`），并开启分支级并发锁（`concurrency: ci-refs/heads/develop`）+ 最新提交比对 + 强制要求 `BETA_SIGN_KEY`（缺密钥直接失败、绝不发未签名包）。
+   - 每次构建按版本号保存独立的 `SHA256SUMS-<ver>-<arch>.txt` 与 `.sig`，遵循**「本地签名验签 → 上传新包与带版本号清单 → 最后上传 `.sig` 作为原子提交点 → 更新说明并清理旧版本文件」**；`m11.go` 仅在三件套全部就绪后才切到新版本，上传中途零验签失败窗口。
+   - 面板开启「接收测试版推送」后，更新器自动识别 `Prerelease-Alpha` 内的 `X.Y.Z-alpha.N`。从 `0.5.0` 免 SSH 接入测试通道的标准路线为 **`0.5.0 → 0.5.1-beta1`（仅更新器过渡包）`→ 0.6.0-alpha.* → 0.6.0`**（避免直接升 `0.6.0-beta1` 导致后续 `0.6.0-alpha.*` 被判为旧版本）。
 
 3. **独立 Beta / RC 预发布与 Stable 正式版（不可变历史）**
    - **Beta / RC**：将 `main.go` 改为 `0.6.0-beta.1` / `0.6.0-rc.1`，打独立 Git Tag `v0.6.0-beta.1` / `v0.6.0-rc.1` 推送；CI 拒绝覆盖已存在的 Tag/Release，保留完整发布历史。

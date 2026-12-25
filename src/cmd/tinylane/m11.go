@@ -472,26 +472,44 @@ type ghRelease struct {
 
 // ghReleaseVer：提取 Release 对应的真实 SemVer 版本号。
 // 正式版 / 独立预发布 Tag 直接取 Tag（去 v 前缀）；固定滚动测试入口（Prerelease-Alpha）
-// 从安装包名 tinylane-<ver>-linux-<arch>.gz 提取真实预发布版本号（必须含预发布后缀）。
+// 仅在某版本的带版本号三件套（tinylane-<ver>-linux-<arch>.gz + SHA256SUMS-<ver>-<arch>.txt + .sig）
+// 全部就绪时才视作可切换版本，杜绝上传中途切到半成品或新清单配旧签名；若无带版本号清单则兼容旧格式。
 func ghReleaseVer(g ghRelease, arch string) string {
 	if isFormalTag(g.Tag) || isPreTag(g.Tag) {
 		return strings.TrimPrefix(g.Tag, "v")
 	}
 	if g.Prerelease && isRollingPreTag(g.Tag) {
 		suffix := "-linux-" + arch + ".gz"
-		best := ""
+		has := make(map[string]bool, len(g.Assets))
+		for _, a := range g.Assets {
+			has[a.Name] = true
+		}
+		bestAtomic := ""
+		bestLegacy := ""
+		legacyReady := has["SHA256SUMS-"+arch+".txt"] && has["SHA256SUMS-"+arch+".txt.sig"]
 		for _, a := range g.Assets {
 			if !strings.HasPrefix(a.Name, "tinylane-") || !strings.HasSuffix(a.Name, suffix) {
 				continue
 			}
 			v := strings.TrimSuffix(strings.TrimPrefix(a.Name, "tinylane-"), suffix)
-			if sv, ok := parseVer(v); ok && sv.pre != "" {
-				if best == "" || cmpVer(v, best) > 0 {
-					best = v
+			sv, ok := parseVer(v)
+			if !ok || sv.pre == "" {
+				continue
+			}
+			if has["SHA256SUMS-"+v+"-"+arch+".txt"] && has["SHA256SUMS-"+v+"-"+arch+".txt.sig"] {
+				if bestAtomic == "" || cmpVer(v, bestAtomic) > 0 {
+					bestAtomic = v
+				}
+			} else if legacyReady {
+				if bestLegacy == "" || cmpVer(v, bestLegacy) > 0 {
+					bestLegacy = v
 				}
 			}
 		}
-		return best
+		if bestAtomic != "" {
+			return bestAtomic
+		}
+		return bestLegacy
 	}
 	return ""
 }
@@ -508,6 +526,11 @@ func relFromGH(g ghRelease, arch string) relInfo {
 	}
 	r.Notes = string(notes)
 	base := "tinylane-" + ver + "-linux-" + arch
+	verSums := "SHA256SUMS-" + ver + "-" + arch + ".txt"
+	verSig := verSums + ".sig"
+	legSums := "SHA256SUMS-" + arch + ".txt"
+	legSig := legSums + ".sig"
+	var legSumsURL, legSigURL string
 	var miss []string
 	for _, a := range g.Assets {
 		switch a.Name {
@@ -515,11 +538,19 @@ func relFromGH(g ghRelease, arch string) relInfo {
 			r.GzURL, r.GzSize = a.URL, a.Size
 		case base:
 			r.RawSize = a.Size
-		case "SHA256SUMS-" + arch + ".txt":
+		case verSums:
 			r.SumsURL = a.URL
-		case "SHA256SUMS-" + arch + ".txt.sig":
+		case verSig:
 			r.SigURL = a.URL
+		case legSums:
+			legSumsURL = a.URL
+		case legSig:
+			legSigURL = a.URL
 		}
+	}
+	// 仅当带版本号清单与签名未成对出现时，整体回落到无版本号清单与签名（绝不混用）
+	if r.SumsURL == "" || r.SigURL == "" {
+		r.SumsURL, r.SigURL = legSumsURL, legSigURL
 	}
 	if r.GzURL == "" {
 		miss = append(miss, base+".gz")
