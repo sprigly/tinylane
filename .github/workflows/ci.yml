@@ -13,6 +13,7 @@ on:
 
 permissions:
   contents: write
+  checks: write
 
 jobs:
   test-and-build:
@@ -66,6 +67,67 @@ jobs:
             go test -v -count=1 -tags with_quic,with_clash_api,with_gvisor,with_utls ./cmd/tinylane
           [ -f "$RUNNER_TEMP/m6d-stress.txt" ] && cat "$RUNNER_TEMP/m6d-stress.txt"
 
+      - name: 记录正式版可复现校验和并按离线签名自动发布（仅 main 分支正式版本号）
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GOARCH: arm64
+          PUB_B64: vhFLnHxnQ4g3mnGRf8Yjw/mB7myftoeGWXyyasc2eKI=
+        run: |
+          VER=$(sed -n 's/^const tlVersion = "\(.*\)"$/\1/p' src/cmd/tinylane/main.go)
+          case "$VER" in
+            *-*) echo "跳过正式版校验：当前版本号 $VER 含预发布后缀"; exit 0 ;;
+          esac
+          TAG="v${VER}"
+          mkdir -p "$RUNNER_TEMP/main-dist"
+          cp "$RUNNER_TEMP/tinylane-ci-linux-${GOARCH}" "$RUNNER_TEMP/main-dist/tinylane-${VER}-linux-${GOARCH}"
+          cp "$RUNNER_TEMP/tinylane-ci-linux-${GOARCH}.gz" "$RUNNER_TEMP/main-dist/tinylane-${VER}-linux-${GOARCH}.gz"
+          (cd "$RUNNER_TEMP/main-dist" && sha256sum "tinylane-${VER}-linux-${GOARCH}" "tinylane-${VER}-linux-${GOARCH}.gz" > "SHA256SUMS-${GOARCH}.txt" && cat "SHA256SUMS-${GOARCH}.txt")
+          SUMS=$(cat "$RUNNER_TEMP/main-dist/SHA256SUMS-${GOARCH}.txt")
+          jq -n \
+            --arg sha "$GITHUB_SHA" \
+            --arg title "SHA256SUMS-${GOARCH}.txt (${TAG})" \
+            --arg summary "$SUMS" \
+            '{name:"reproducible-sha256",head_sha:$sha,status:"completed",conclusion:"success",output:{title:$title,summary:$summary}}' \
+            | gh api -X POST "repos/${GITHUB_REPOSITORY}/check-runs" --input - >/dev/null
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "正式版 ${TAG} 已存在，跳过自动创建"
+            exit 0
+          fi
+          SIG_DIR="release-sigs/${TAG}"
+          S="SHA256SUMS-${GOARCH}.txt"
+          if [ ! -f "${SIG_DIR}/${S}" ] || [ ! -f "${SIG_DIR}/${S}.sig" ]; then
+            echo "未找到 ${SIG_DIR}/${S} 与 .sig，等待离线签名后自动发布正式版 ${TAG}"
+            exit 0
+          fi
+          grep -q "\"$PUB_B64\"" src/cmd/tinylane/m11.go || { echo "::error::程序里的公钥和工作流里的不一样"; exit 1; }
+          if ! cmp -s "$RUNNER_TEMP/main-dist/${S}" "${SIG_DIR}/${S}"; then
+            echo "::error::编译产物和签名清单不一致（构建不可复现或源码不是签名时的那份）"
+            diff "${SIG_DIR}/${S}" "$RUNNER_TEMP/main-dist/${S}" || true
+            exit 1
+          fi
+          { printf '\060\052\060\005\006\003\053\145\160\003\041\000'; echo "$PUB_B64" | base64 -d; } > "$RUNNER_TEMP/pub.der"
+          openssl pkey -pubin -inform DER -in "$RUNNER_TEMP/pub.der" -out "$RUNNER_TEMP/pub.pem"
+          base64 -d "${SIG_DIR}/${S}.sig" > "$RUNNER_TEMP/sig.bin"
+          openssl pkeyutl -verify -pubin -inkey "$RUNNER_TEMP/pub.pem" -rawin -in "${SIG_DIR}/${S}" -sigfile "$RUNNER_TEMP/sig.bin"
+          cp "${SIG_DIR}/${S}.sig" "$RUNNER_TEMP/main-dist/"
+          python3 - "$VER" > "$RUNNER_TEMP/release-notes.md" <<'PY'
+          import sys, re
+          ver = sys.argv[1]
+          txt = open("CHANGELOG.md", encoding="utf-8").read()
+          m = re.search(rf'^##\s+v?{re.escape(ver)}(?:\s|$|（)[^\n]*\n(.*?)(?=\n##\s|\Z)', txt, re.M | re.S)
+          body = m.group(1).strip() if m else ""
+          if not body:
+              body = f"### 更新内容\n\n- 正式版发布（v{ver}）"
+          print(body)
+          PY
+          gh release create "$TAG" \
+            "$RUNNER_TEMP/main-dist/tinylane-${VER}-linux-${GOARCH}" \
+            "$RUNNER_TEMP/main-dist/tinylane-${VER}-linux-${GOARCH}.gz" \
+            "$RUNNER_TEMP/main-dist/${S}" \
+            "$RUNNER_TEMP/main-dist/${S}.sig" \
+            --target main --latest --title "TinyLane ${VER}" --notes-file "$RUNNER_TEMP/release-notes.md"
+
       - name: 自动发布测试版预发布包（仅 beta 分支且含预发布版本号）
         if: github.event_name == 'push' && github.ref == 'refs/heads/beta'
         env:
@@ -112,7 +174,7 @@ jobs:
           import sys, re
           ver = sys.argv[1]
           txt = open("CHANGELOG.md", encoding="utf-8").read()
-          m = re.search(rf'^##\s+v?{re.escape(ver)}\b[^\n]*\n(.*?)(?=\n##\s|\Z)', txt, re.M | re.S)
+          m = re.search(rf'^##\s+v?{re.escape(ver)}(?:\s|$|（)[^\n]*\n(.*?)(?=\n##\s|\Z)', txt, re.M | re.S)
           body = m.group(1).strip() if m else ""
           if not body:
               body = f"### 更新内容\n\n- 测试版自动构建（v{ver}）"
@@ -152,7 +214,7 @@ jobs:
               if tag == cur_tag:
                   continue
               ver = tag.lstrip("v")
-              m = re.search(rf'^##\s+v?{re.escape(ver)}\b[^\n]*\n(.*?)(?=\n##\s|\Z)', changelog, re.M | re.S)
+              m = re.search(rf'^##\s+v?{re.escape(ver)}(?:\s|$|（)[^\n]*\n(.*?)(?=\n##\s|\Z)', changelog, re.M | re.S)
               if not m:
                   continue
               want = m.group(1).strip()
