@@ -119,7 +119,7 @@ func TestClashAnyTLSAndInfoFilter(t *testing.T) {
   - {name: "老 ws", type: vmess, server: v.example.com, port: 443, uuid: 11111111-2222-3333-4444-555555555555, alterId: 0, cipher: auto, tls: true, servername: v.example.com, network: ws, ws-path: "/p?ed=2048", ws-headers: {Host: v.example.com}}
   - {name: "h1", type: hysteria, server: x, port: 1}
   - {name: "h1b", type: hysteria, server: x, port: 1}
-  - {name: "wg", type: wireguard, server: x, port: 1}
+  - {name: "sn", type: snell, server: x, port: 1}
 proxy-groups:
   - {name: Proxies, type: select, proxies: [h1]}
 `
@@ -128,7 +128,7 @@ proxy-groups:
 		t.Fatal(err, format)
 	}
 	all := strings.Join(warns, "\n")
-	if !strings.Contains(all, "跳过 2 个 hysteria") || !strings.Contains(all, "跳过 1 个 wireguard") || !strings.Contains(all, "1 个代理组") {
+	if !strings.Contains(all, "跳过 2 个 hysteria") || !strings.Contains(all, "跳过 1 个 snell") || !strings.Contains(all, "1 个代理组") {
 		t.Fatalf("提示：%s", all)
 	}
 	nodes, dropped := filterInfoNodes(nodes, defaultImportExclude)
@@ -178,7 +178,7 @@ func TestLinksM7(t *testing.T) {
 	if n.Outbound["plugin"] != "obfs-local" || !strings.Contains(n.Outbound["plugin_opts"].(string), "obfs-host=x.com") {
 		t.Fatalf("ss 插件：%v", n.Outbound)
 	}
-	text = append(text, "hysteria://x@y:1#old", "wireguard://x@y:1#wg", "ssr://abc")
+	text = append(text, "hysteria://x@y:1#old", "snell://x@y:1#sn", "ssr://abc")
 	nodes, warns, _, err := parseSubscription([]byte(strings.Join(text, "\n")))
 	if err != nil || len(nodes) != len(cases) || !strings.Contains(strings.Join(warns, "|"), "跳过 1 个 hysteria") {
 		t.Fatalf("链接订阅：%d %v %v", len(nodes), warns, err)

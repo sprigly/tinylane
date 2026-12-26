@@ -585,13 +585,80 @@ func (p *Panel) routes() map[string]handler {
 			if _, ok := in["block_quic"]; ok {
 				bq = getb(in, "block_quic")
 			}
-			metaOnly := old != nil && q == old.SQM && by == oldBypass && to == old.DirectTimeoutS && bq == old.BlockQUIC
-			return nil, d.applyEdit(applyOpts{metaOnly: metaOnly, desc: "国内直连优化设置已保存"}, func(m map[string]any) error {
+			hasExcl := false
+			var excl []string
+			if rawEx, ok := in["cn_bypass_exclude"]; ok {
+				hasExcl = true
+				var arr []string
+				if err := json.Unmarshal(rawEx, &arr); err != nil {
+					return nil, fmt.Errorf("核内直连排除段参数无效")
+				}
+				seen := map[string]bool{}
+				for _, x := range arr {
+					x = strings.TrimSpace(x)
+					if x == "" || seen[x] {
+						continue
+					}
+					p, err := parsePrefix(x)
+					if err != nil || !p.Addr().Is4() {
+						return nil, fmt.Errorf("核内直连排除段 %q 无效（请输入 IPv4 或 CIDR，如 43.168.0.0/14）", x)
+					}
+					norm := p.Masked().String()
+					if !seen[norm] {
+						seen[norm] = true
+						excl = append(excl, norm)
+					}
+				}
+			}
+			hasLP := false
+			var lp LANProxyConf
+			if old != nil {
+				lp = old.LANProxy
+			}
+			if rawLP, ok := in["lan_proxy"]; ok {
+				hasLP = true
+				var inLP struct {
+					Enabled       bool   `json:"enabled"`
+					Port          int    `json:"port"`
+					Username      string `json:"username"`
+					Password      string `json:"password"`
+					ClearPassword bool   `json:"clear_password"`
+				}
+				if err := json.Unmarshal(rawLP, &inLP); err != nil {
+					return nil, fmt.Errorf("局域网代理参数无效")
+				}
+				lp.Enabled = inLP.Enabled
+				if inLP.Port > 0 {
+					lp.Port = inLP.Port
+				} else if lp.Port == 0 {
+					lp.Port = 7892
+				}
+				lp.Username = strings.TrimSpace(inLP.Username)
+				if inLP.ClearPassword || lp.Username == "" {
+					lp.Password = ""
+				} else if inLP.Password != "" {
+					lp.Password = inLP.Password
+				}
+			}
+			exclSame := !hasExcl || (old != nil && sameStrList(excl, old.CNBypassExclude))
+			lpSame := !hasLP || (old != nil && lp == old.LANProxy)
+			metaOnly := old != nil && q == old.SQM && by == oldBypass && to == old.DirectTimeoutS && bq == old.BlockQUIC && exclSame && lpSame
+			return nil, d.applyEdit(applyOpts{metaOnly: metaOnly, desc: "网络优化与局域网代理设置已保存"}, func(m map[string]any) error {
 				m["sqm"] = q
 				m["kernel_cn_bypass"] = by
 				m["direct_connect_timeout_s"] = to
 				if _, ok := in["block_quic"]; ok {
 					m["block_quic"] = bq
+				}
+				if hasExcl {
+					if len(excl) == 0 {
+						delete(m, "cn_bypass_exclude")
+					} else {
+						m["cn_bypass_exclude"] = excl
+					}
+				}
+				if hasLP {
+					m["lan_proxy"] = lp
 				}
 				if _, ok := in["kernel_conn_log"]; ok {
 					m["kernel_conn_log"] = getb(in, "kernel_conn_log")
@@ -902,15 +969,26 @@ func (p *Panel) routes() map[string]handler {
 		"POST /node/add": func(r *http.Request, in map[string]json.RawMessage) (any, error) {
 			var n Node
 			var err error
-			if rawM, ok := in["manual"]; ok && len(rawM) > 2 && strings.TrimSpace(string(rawM)) != "null" {
+			if wgConf := strings.TrimSpace(gets(in, "wg_conf")); wgConf != "" {
+				n, err = parseWireGuardConf(wgConf, strings.TrimSpace(gets(in, "name")))
+				if err != nil {
+					return nil, err
+				}
+			} else if rawM, ok := in["manual"]; ok && len(rawM) > 2 && strings.TrimSpace(string(rawM)) != "null" {
 				var fm struct {
-					Type     string `json:"type"`
-					Name     string `json:"name"`
-					Server   string `json:"server"`
-					Port     int    `json:"port"`
-					Username string `json:"username"`
-					Password string `json:"password"`
-					TLS      bool   `json:"tls"`
+					Type         string `json:"type"`
+					Name         string `json:"name"`
+					Server       string `json:"server"`
+					Port         int    `json:"port"`
+					Username     string `json:"username"`
+					Password     string `json:"password"`
+					TLS          bool   `json:"tls"`
+					PrivateKey   string `json:"private_key"`
+					PublicKey    string `json:"public_key"`
+					Address      string `json:"address"`
+					PreSharedKey string `json:"pre_shared_key"`
+					Reserved     string `json:"reserved"`
+					MTU          int    `json:"mtu"`
 				}
 				if err := json.Unmarshal(rawM, &fm); err != nil {
 					return nil, fmt.Errorf("落地节点参数无效")
@@ -920,32 +998,63 @@ func (p *Panel) routes() map[string]handler {
 				if fm.Server == "" || fm.Port < 1 || fm.Port > 65535 {
 					return nil, fmt.Errorf("请填写有效的服务器地址与端口（1–65535）")
 				}
-				ob := M{"server": fm.Server, "server_port": fm.Port}
 				switch fm.Type {
-				case "socks", "socks5":
-					ob["type"] = "socks"
-					ob["version"] = "5"
-				case "http", "https":
-					ob["type"] = "http"
-					if fm.Type == "https" || fm.TLS {
-						ob["tls"] = M{"enabled": true}
+				case "wireguard", "wg":
+					nm := strings.TrimSpace(fm.Name)
+					if nm == "" {
+						nm = fmt.Sprintf("WG-%s:%d", fm.Server, fm.Port)
 					}
+					p := map[string]any{
+						"type":           "wireguard",
+						"name":           nm,
+						"server":         fm.Server,
+						"port":           fm.Port,
+						"private-key":    strings.TrimSpace(fm.PrivateKey),
+						"public-key":     strings.TrimSpace(fm.PublicKey),
+						"address":        strings.TrimSpace(fm.Address),
+						"pre-shared-key": strings.TrimSpace(fm.PreSharedKey),
+						"reserved":       strings.TrimSpace(fm.Reserved),
+					}
+					if fm.MTU >= 576 && fm.MTU <= 65535 {
+						p["mtu"] = fm.MTU
+					}
+					ob, _, cerr := clashToSB(p)
+					if cerr != nil {
+						return nil, cerr
+					}
+					n = Node{Name: nm, Outbound: ob}
+				case "socks", "socks5", "http", "https":
+					ob := M{"server": fm.Server, "server_port": fm.Port}
+					if fm.Type == "socks" || fm.Type == "socks5" {
+						ob["type"] = "socks"
+						ob["version"] = "5"
+					} else {
+						ob["type"] = "http"
+						if fm.Type == "https" || fm.TLS {
+							ob["tls"] = M{"enabled": true}
+						}
+					}
+					if fm.Username != "" {
+						ob["username"] = fm.Username
+					}
+					if fm.Password != "" {
+						ob["password"] = fm.Password
+					}
+					nm := strings.TrimSpace(fm.Name)
+					if nm == "" {
+						nm = fmt.Sprintf("%s-%s:%d", strings.ToUpper(ob["type"].(string)), fm.Server, fm.Port)
+					}
+					n = Node{Name: nm, Outbound: ob}
 				default:
-					return nil, fmt.Errorf("表单模式仅支持 SOCKS5 / HTTP(S)，其他协议请使用分享链接")
+					return nil, fmt.Errorf("表单模式支持 SOCKS5 / HTTP(S) / WireGuard，其他协议请使用分享链接")
 				}
-				if fm.Username != "" {
-					ob["username"] = fm.Username
-				}
-				if fm.Password != "" {
-					ob["password"] = fm.Password
-				}
-				nm := strings.TrimSpace(fm.Name)
-				if nm == "" {
-					nm = fmt.Sprintf("%s-%s:%d", strings.ToUpper(ob["type"].(string)), fm.Server, fm.Port)
-				}
-				n = Node{Name: nm, Outbound: ob}
 			} else {
-				n, err = linkToNode(strings.TrimSpace(gets(in, "link")))
+				rawLink := strings.TrimSpace(gets(in, "link"))
+				if strings.Contains(rawLink, "[Interface]") && strings.Contains(rawLink, "[Peer]") {
+					n, err = parseWireGuardConf(rawLink, strings.TrimSpace(gets(in, "name")))
+				} else {
+					n, err = linkToNode(rawLink)
+				}
 				if err != nil {
 					return nil, err
 				}
@@ -1410,6 +1519,14 @@ func (p *Panel) state() map[string]any {
 		"guest": c.Guest, "devices": c.Devices, "subs": subs, "rulesets": rs, "builtin_rulesets": brs,
 		"watchdog": c.Watchdog, "events": d.events.recent(60), "auto": autoViewD(d, c),
 		"optimize": map[string]any{"sqm": c.SQM, "kernel_cn_bypass": c.KernelCNBypass == nil || *c.KernelCNBypass, "block_quic": c.BlockQUIC, "direct_connect_timeout_s": c.DirectTimeoutS, "kernel_conn_log": kernLogOn(c), "kern": d.kern.stats(), "core_mem_limit_mb": coreMemLimitMB(c),
+			"cn_bypass_exclude": nonNilStrs(c.CNBypassExclude),
+			"lan_proxy": map[string]any{
+				"enabled":      c.LANProxy.Enabled,
+				"port":         c.LANProxy.Port,
+				"username":     c.LANProxy.Username,
+				"has_password": c.LANProxy.Password != "",
+				"lan_ip":       lanProxyListenIP(c),
+			},
 			"cn4_count": len(loadCN4(c.RuleSets.Dir)), "sqm_available": fileExists(d.sqmScript)},
 		"notify": notifyView(c.Notify),
 		"basic":  map[string]any{"lan_iface": c.LAN.Iface, "tproxy_port": c.TProxyPort, "dns_cn": c.DNS.CN, "dns_foreign": c.DNS.Foreign, "dns_optimistic": c.dnsOptimistic(), "dns_cache_capacity": c.DNS.CacheCapacity, "dns_hosts": nonNilMap(c.DNS.Hosts), "mixed": c.MixedListen, "log_level": c.LogLevel},
@@ -1802,6 +1919,25 @@ func lanSelfIP(c *Config) string {
 		}
 	}
 	return ""
+}
+
+func nonNilStrs(s []string) []string {
+	if s == nil {
+		return []string{}
+	}
+	return s
+}
+
+func sameStrList(a, b []string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i] != b[i] {
+			return false
+		}
+	}
+	return true
 }
 
 func ipLess(a, b string) bool {

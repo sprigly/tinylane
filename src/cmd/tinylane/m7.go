@@ -350,7 +350,7 @@ func (s skipCounter) warns() []string {
 	return out
 }
 
-var supportedTypes = map[string]bool{"hysteria2": true, "hy2": true, "vless": true, "vmess": true, "trojan": true, "ss": true, "shadowsocks": true, "tuic": true, "anytls": true}
+var supportedTypes = map[string]bool{"hysteria2": true, "hy2": true, "wireguard": true, "wg": true, "vless": true, "vmess": true, "trojan": true, "ss": true, "shadowsocks": true, "tuic": true, "anytls": true, "socks5": true, "socks": true, "http": true, "https": true}
 
 // ---------- 证书指纹固定（Clash 的 fingerprint = 证书 SHA256）----------
 // sing-box 只支持公钥 SHA256 固定：导入时连一次服务器，证书 SHA256 与订阅给的指纹一致才把它的公钥 SHA256 写进

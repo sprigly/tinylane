@@ -1,16 +1,18 @@
 package main
 
 // import-clash：把 Clash / mihomo YAML 的 proxies 列表转成 TinyLane 节点（内嵌 sing-box 出站）。
-// 支持：hysteria2、vless（tcp/ws/grpc/http/httpupgrade + tls/reality）、ss（obfs / v2ray-plugin）、trojan、vmess、tuic、anytls（M7）。
-// 内核不支持的类型（hysteria v1、wireguard、ssr、snell、socks/http 等）汇总成「跳过 N 个 xxx」。
+// 支持：hysteria2（含端口跳跃）、wireguard、vless（tcp/ws/grpc/http/httpupgrade + tls/reality）、ss（obfs / v2ray-plugin）、trojan、vmess、tuic、anytls、socks5、http(s)。
+// 内核不支持的类型（hysteria v1、ssr、snell 等）汇总成「跳过 N 个 xxx」。
 // 不打印任何密码 / uuid。
 
 import (
 	"fmt"
+	"net/netip"
 	"net/url"
 	"os"
 	"strconv"
 	"strings"
+	"time"
 
 	"gopkg.in/yaml.v3"
 )
@@ -71,10 +73,153 @@ func certFP(p map[string]any) string {
 	return ""
 }
 
+func parseHy2Ports(raw string) ([]string, int) {
+	var sp []string
+	firstPort := 0
+	for _, tok := range strings.FieldsFunc(raw, func(r rune) bool { return r == ',' || r == '/' || r == ' ' }) {
+		tok = strings.TrimSpace(tok)
+		if tok == "" {
+			continue
+		}
+		tok = strings.ReplaceAll(tok, "-", ":")
+		if a, b, ok := strings.Cut(tok, ":"); ok {
+			p1, e1 := strconv.Atoi(strings.TrimSpace(a))
+			p2, e2 := strconv.Atoi(strings.TrimSpace(b))
+			if e1 == nil && e2 == nil && p1 >= 1 && p1 <= 65535 && p2 >= p1 && p2 <= 65535 {
+				if firstPort == 0 {
+					firstPort = p1
+				}
+				sp = append(sp, fmt.Sprintf("%d:%d", p1, p2))
+			}
+		} else if p1, e1 := strconv.Atoi(tok); e1 == nil && p1 >= 1 && p1 <= 65535 {
+			if firstPort == 0 {
+				firstPort = p1
+			}
+			sp = append(sp, fmt.Sprintf("%d:%d", p1, p1))
+		}
+	}
+	return sp, firstPort
+}
+
+func parseHopInterval(v any) string {
+	switch x := v.(type) {
+	case int:
+		if x > 0 {
+			return fmt.Sprintf("%ds", x)
+		}
+	case float64:
+		if x > 0 {
+			return fmt.Sprintf("%ds", int(x))
+		}
+	case string:
+		s := strings.TrimSpace(x)
+		if s == "" {
+			return ""
+		}
+		if n, err := strconv.Atoi(s); err == nil && n > 0 {
+			return fmt.Sprintf("%ds", n)
+		}
+		if d, err := time.ParseDuration(s); err == nil && d > 0 {
+			return s
+		}
+	}
+	return ""
+}
+
+func normalizeWGAddrs(raw []string) []string {
+	var out []string
+	for _, s := range raw {
+		for _, tok := range strings.Split(s, ",") {
+			tok = strings.TrimSpace(tok)
+			if tok == "" {
+				continue
+			}
+			if strings.Contains(tok, "/") {
+				if p, err := netip.ParsePrefix(tok); err == nil {
+					out = append(out, p.String())
+				}
+			} else if a, err := netip.ParseAddr(tok); err == nil {
+				if a.Is4() {
+					out = append(out, a.String()+"/32")
+				} else {
+					out = append(out, a.String()+"/128")
+				}
+			}
+		}
+	}
+	return out
+}
+
+func parseWGReserved(v any) []int {
+	if v == nil {
+		return nil
+	}
+	switch x := v.(type) {
+	case []any:
+		var out []int
+		for _, item := range x {
+			if n, ok := toInt(item); ok && n >= 0 && n <= 255 {
+				out = append(out, n)
+			}
+		}
+		if len(out) == 3 {
+			return out
+		}
+	case []int:
+		if len(x) == 3 {
+			return x
+		}
+	case string:
+		s := strings.TrimSpace(x)
+		if s == "" {
+			return nil
+		}
+		if strings.Contains(s, ",") {
+			var out []int
+			for _, tok := range strings.Split(s, ",") {
+				if n, err := strconv.Atoi(strings.TrimSpace(tok)); err == nil && n >= 0 && n <= 255 {
+					out = append(out, n)
+				}
+			}
+			if len(out) == 3 {
+				return out
+			}
+		}
+		if raw, err := b64any(s); err == nil && len(raw) == 3 {
+			return []int{int(raw[0]), int(raw[1]), int(raw[2])}
+		}
+	}
+	return nil
+}
+
+func toInt(v any) (int, bool) {
+	switch x := v.(type) {
+	case int:
+		return x, true
+	case int64:
+		return int(x), true
+	case float64:
+		return int(x), true
+	case string:
+		n, err := strconv.Atoi(strings.TrimSpace(x))
+		return n, err == nil
+	}
+	return 0, false
+}
+
 func clashToSB(p map[string]any) (M, string, error) {
-	typ := str(p, "type")
+	typ := strings.ToLower(str(p, "type"))
 	server := str(p, "server")
 	port := num(p, "port")
+	hy2Ports, hy2First := []string(nil), 0
+	if typ == "hysteria2" || typ == "hy2" {
+		if rawP := firstNonEmpty(str(p, "ports"), str(p, "mport")); rawP != "" {
+			hy2Ports, hy2First = parseHy2Ports(rawP)
+			if port == 0 && hy2First > 0 {
+				port = hy2First
+			}
+		}
+	}
 	if server == "" || port == 0 {
 		return nil, "", fmt.Errorf("缺少 server/port")
 	}
@@ -91,14 +236,12 @@ func clashToSB(p map[string]any) (M, string, error) {
 		if o := str(p, "obfs"); o != "" {
 			ob["obfs"] = M{"type": o, "password": str(p, "obfs-password")}
 		}
-		if ports := str(p, "ports"); ports != "" {
-			var sp []string
-			for _, r := range strings.Split(ports, ",") {
-				sp = append(sp, strings.ReplaceAll(strings.TrimSpace(r), "-", ":"))
-			}
-			ob["server_ports"] = sp
-			if hi := num(p, "hop-interval"); hi > 0 {
-				ob["hop_interval"] = fmt.Sprintf("%ds", hi)
+		if len(hy2Ports) > 0 {
+			ob["server_ports"] = hy2Ports
+			if hi := parseHopInterval(p["hop-interval"]); hi != "" {
+				ob["hop_interval"] = hi
+			} else if hi := parseHopInterval(p["hop_interval"]); hi != "" {
+				ob["hop_interval"] = hi
 			}
 		}
 		if up := mbps(p["up"]); up > 0 {
@@ -108,6 +251,47 @@ func clashToSB(p map[string]any) (M, string, error) {
 			ob["down_mbps"] = down
 		}
 		tlsOn = true
+	case "wireguard", "wg":
+		priv := firstNonEmpty(str(p, "private-key"), str(p, "private_key"))
+		pub := firstNonEmpty(str(p, "public-key"), str(p, "public_key"))
+		if priv == "" || pub == "" {
+			return nil, "", fmt.Errorf("WireGuard 缺少 private_key 或 public_key")
+		}
+		var rawAddrs []string
+		for _, k := range []string{"ip", "ipv6", "address"} {
+			rawAddrs = append(rawAddrs, strList(p[k])...)
+		}
+		addrs := normalizeWGAddrs(rawAddrs)
+		if len(addrs) == 0 {
+			addrs = []string{"172.16.0.2/32"}
+		}
+		peer := M{
+			"address":     server,
+			"port":        port,
+			"public_key":  pub,
+			"allowed_ips": []string{"0.0.0.0/0", "::/0"},
+		}
+		if psk := firstNonEmpty(str(p, "pre-shared-key"), str(p, "preshared-key"), str(p, "pre_shared_key")); psk != "" {
+			peer["pre_shared_key"] = psk
+		}
+		if res := parseWGReserved(p["reserved"]); len(res) > 0 {
+			peer["reserved"] = res
+		}
+		wgOb := M{
+			"type":        "wireguard",
+			"address":     addrs,
+			"private_key": priv,
+			"peers":       []any{peer},
+		}
+		if mtu := num(p, "mtu"); mtu >= 576 && mtu <= 65535 {
+			wgOb["mtu"] = mtu
+		} else {
+			wgOb["mtu"] = 1280
+		}
+		if dp := firstNonEmpty(str(p, "dialer-proxy"), str(p, "detour")); dp != "" {
+			wgOb["detour"] = dp
+		}
+		return wgOb, "", nil
 	case "vless":
 		ob["type"] = "vless"
 		ob["uuid"] = str(p, "uuid")

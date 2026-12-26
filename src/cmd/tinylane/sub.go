@@ -99,6 +99,7 @@ func b64any(s string) ([]byte, error) {
 func importSingBoxJSON(data []byte) ([]Node, []string, error) {
 	var doc struct {
 		Outbounds []map[string]any `json:"outbounds"`
+		Endpoints []map[string]any `json:"endpoints"`
 	}
 	if err := json.Unmarshal(data, &doc); err != nil {
 		return nil, nil, err
@@ -106,10 +107,10 @@ func importSingBoxJSON(data []byte) ([]Node, []string, error) {
 	var out []Node
 	var warns []string
 	skip := skipCounter{}
-	for _, ob := range doc.Outbounds {
+	for _, ob := range append(doc.Outbounds, doc.Endpoints...) {
 		t, _ := ob["type"].(string)
 		switch t {
-		case "hysteria2", "vless", "vmess", "trojan", "shadowsocks", "tuic", "anytls", "socks", "http":
+		case "hysteria2", "vless", "vmess", "trojan", "shadowsocks", "tuic", "anytls", "socks", "http", "wireguard":
 		case "direct", "block", "dns", "selector", "urltest":
 			continue
 		default:
@@ -145,6 +146,124 @@ func linkToNode(link string) (Node, error) {
 	return Node{Name: str(p, "name"), CertFP: certFP(p), Outbound: ob}, nil
 }
 
+// normalizeHy2MultiPortURL：兼容 hy2://pass@host:20000-40000/?... 或 host:443,20000-40000 写法，
+// 先抽出完整多端口串并把 authority 里的端口替换成首个合法端口号，避免 url.Parse 报 invalid port。
+func normalizeHy2MultiPortURL(link string) (string, string) {
+	schemeEnd := strings.Index(link, "://")
+	if schemeEnd < 0 {
+		return link, ""
+	}
+	rest := link[schemeEnd+3:]
+	authEnd := strings.IndexAny(rest, "/?#")
+	auth := rest
+	tail := ""
+	if authEnd >= 0 {
+		auth, tail = rest[:authEnd], rest[authEnd:]
+	}
+	userPrefix := ""
+	hostPort := auth
+	if at := strings.LastIndex(auth, "@"); at >= 0 {
+		userPrefix = auth[:at+1]
+		hostPort = auth[at+1:]
+	}
+	// IPv6 字面量用 ]: 分隔，否则用最后一个 :
+	colon := -1
+	if strings.HasPrefix(hostPort, "[") {
+		if rb := strings.Index(hostPort, "]:"); rb >= 0 {
+			colon = rb + 1
+		}
+	} else {
+		colon = strings.LastIndex(hostPort, ":")
+	}
+	if colon < 0 {
+		return link, ""
+	}
+	host, pspec := hostPort[:colon], hostPort[colon+1:]
+	if !strings.ContainsAny(pspec, "-,/") {
+		return link, ""
+	}
+	_, first := parseHy2Ports(pspec)
+	if first <= 0 {
+		return link, ""
+	}
+	return link[:schemeEnd+3] + userPrefix + host + ":" + strconv.Itoa(first) + tail, pspec
+}
+
+// parseWireGuardConf：解析标准 WireGuard INI 配置（如 Cloudflare WARP / 家宽 WireGuard .conf）。
+func parseWireGuardConf(text, nameOverride string) (Node, error) {
+	sec := ""
+	kv := map[string]string{}
+	for _, raw := range strings.Split(text, "\n") {
+		line := strings.TrimSpace(raw)
+		if i := strings.IndexAny(line, "#;"); i >= 0 {
+			line = strings.TrimSpace(line[:i])
+		}
+		if line == "" {
+			continue
+		}
+		if strings.HasPrefix(line, "[") && strings.HasSuffix(line, "]") {
+			sec = strings.ToLower(strings.TrimSpace(line[1 : len(line)-1]))
+			continue
+		}
+		k, v, ok := strings.Cut(line, "=")
+		if !ok {
+			continue
+		}
+		key := strings.ToLower(strings.TrimSpace(k))
+		val := strings.TrimSpace(v)
+		if sec != "" {
+			kv[sec+"."+key] = val
+		}
+		if _, exists := kv[key]; !exists {
+			kv[key] = val
+		}
+	}
+	ep := firstNonEmpty(kv["peer.endpoint"], kv["endpoint"])
+	if ep == "" {
+		return Node{}, fmt.Errorf("WireGuard 配置缺少 [Peer] Endpoint（格式：主机:端口）")
+	}
+	host, port, err := splitHostPort(ep)
+	if err != nil {
+		return Node{}, fmt.Errorf("WireGuard Endpoint 无效：%v", err)
+	}
+	priv := firstNonEmpty(kv["interface.privatekey"], kv["privatekey"])
+	pub := firstNonEmpty(kv["peer.publickey"], kv["publickey"])
+	if priv == "" || pub == "" {
+		return Node{}, fmt.Errorf("WireGuard 配置缺少 PrivateKey 或 PublicKey")
+	}
+	nm := strings.TrimSpace(nameOverride)
+	if nm == "" {
+		nm = fmt.Sprintf("WG-%s:%d", host, port)
+	}
+	p := map[string]any{
+		"type":        "wireguard",
+		"name":        nm,
+		"server":      host,
+		"port":        port,
+		"private-key": priv,
+		"public-key":  pub,
+	}
+	if addr := firstNonEmpty(kv["interface.address"], kv["address"]); addr != "" {
+		p["address"] = addr
+	}
+	if psk := firstNonEmpty(kv["peer.presharedkey"], kv["presharedkey"]); psk != "" {
+		p["pre-shared-key"] = psk
+	}
+	if res := firstNonEmpty(kv["interface.reserved"], kv["peer.reserved"], kv["reserved"]); res != "" {
+		p["reserved"] = res
+	}
+	if mtu := firstNonEmpty(kv["interface.mtu"], kv["mtu"]); mtu != "" {
+		if m, err := strconv.Atoi(mtu); err == nil && m >= 576 {
+			p["mtu"] = m
+		}
+	}
+	ob, _, err := clashToSB(p)
+	if err != nil {
+		return Node{}, err
+	}
+	return Node{Name: nm, Outbound: ob}, nil
+}
+
 func linkToClash(link string) (map[string]any, error) {
 	scheme, _, _ := strings.Cut(link, "://")
 	scheme = strings.ToLower(scheme)
@@ -153,6 +272,10 @@ func linkToClash(link string) (map[string]any, error) {
 	}
 	if scheme == "ss" {
 		return ssToClash(link)
+	}
+	authHy2Ports := ""
+	if scheme == "hysteria2" || scheme == "hy2" {
+		link, authHy2Ports = normalizeHy2MultiPortURL(link)
 	}
 	u, err := url.Parse(link)
 	if err != nil {
@@ -238,8 +361,29 @@ func linkToClash(link string) (map[string]any, error) {
 			p["obfs"] = o
 			p["obfs-password"] = q.Get("obfs-password")
 		}
-		if mp := q.Get("mport"); mp != "" {
+		if mp := firstNonEmpty(q.Get("mport"), q.Get("ports"), authHy2Ports); mp != "" {
 			p["ports"] = mp
+		}
+		if hi := firstNonEmpty(q.Get("hop_interval"), q.Get("hop-interval")); hi != "" {
+			p["hop-interval"] = hi
+		}
+	case "wireguard", "wg":
+		p["type"] = "wireguard"
+		p["private-key"] = pass
+		p["public-key"] = firstNonEmpty(q.Get("publickey"), q.Get("public_key"), q.Get("public-key"))
+		if a := firstNonEmpty(q.Get("address"), q.Get("ip")); a != "" {
+			p["address"] = a
+		}
+		if psk := firstNonEmpty(q.Get("presharedkey"), q.Get("pre_shared_key"), q.Get("pre-shared-key")); psk != "" {
+			p["pre-shared-key"] = psk
+		}
+		if res := q.Get("reserved"); res != "" {
+			p["reserved"] = res
+		}
+		if mtu := q.Get("mtu"); mtu != "" {
+			if m, err := strconv.Atoi(mtu); err == nil {
+				p["mtu"] = m
+			}
 		}
 	case "vless":
 		p["type"] = "vless"

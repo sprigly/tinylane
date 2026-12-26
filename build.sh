@@ -1,13 +1,14 @@
 #!/bin/sh
-# 在沙盒编译 tinylane（linux/arm64）。源码在 src/，同步进 sing-box v1.14.4 源码树后编译。
+# 在沙盒编译 tinylane（linux/arm64|amd64|arm）。源码在 src/，同步进 sing-box v1.14.11 源码树后编译。
 set -e
 HERE=$(cd "$(dirname "$0")" && pwd)
-# 可用环境变量覆盖：SB=sing-box v1.14.4 源码目录，GOBIN_DIR=Go 所在目录，GOMODCACHE=模块缓存（CI 里用默认值）
+# 可用环境变量覆盖：SB=sing-box v1.14.11 源码目录，GOBIN_DIR=Go 所在目录，GOMODCACHE=模块缓存（CI 里用默认值）
 SB=${SB:-/workspace/work/sbbuild/sing-box}
 [ -n "${GOBIN_DIR:-}" ] && export PATH=$GOBIN_DIR:$PATH
 [ -d /workspace/work/sbbuild/go/bin ] && export PATH=/workspace/work/sbbuild/go/bin:$PATH
 [ -d /workspace/work/sbbuild/gomod ] && export GOMODCACHE=${GOMODCACHE:-/workspace/work/sbbuild/gomod}
 export GOFLAGS=-mod=mod CGO_ENABLED=0 GOOS=linux GOARCH=${GOARCH:-arm64} GOTOOLCHAIN=local
+[ "$GOARCH" = "arm" ] && export GOARM=${GOARM:-7}
 rm -rf "$SB/cmd/tinylane"; mkdir -p "$SB/cmd/tinylane"
 cp "$HERE"/src/cmd/tinylane/*.go "$HERE"/src/cmd/tinylane/tinylane-update.sh "$SB/cmd/tinylane/"
 # M11：自更新辅助脚本（go:embed 进程序；files/ 里放同一份供手动部署）
@@ -36,5 +37,5 @@ mkdir -p "$(dirname "$OUT")"
 # 可选：TL_VERSION 仅用于 develop 滚动 Alpha 构建注入 -alpha.<build>；正式版 / RC / Beta 不设置以保持逐字节可复现
 VER_LDFLAG=""
 [ -n "${TL_VERSION:-}" ] && VER_LDFLAG="-X main.tlVersion=${TL_VERSION}"
-go build -trimpath -buildvcs=false -ldflags "-s -w -buildid= -X github.com/sagernet/sing-box/constant.Version=1.14.4 -X main.builtinBypass=${TL_BUILTIN_BYPASS:-} ${VER_LDFLAG}" -tags with_quic,with_clash_api,with_gvisor,with_utls -o "$OUT" ./cmd/tinylane
+go build -trimpath -buildvcs=false -ldflags "-s -w -buildid= -X github.com/sagernet/sing-box/constant.Version=1.14.11 -X main.builtinBypass=${TL_BUILTIN_BYPASS:-} ${VER_LDFLAG}" -tags with_quic,with_clash_api,with_gvisor,with_utls -o "$OUT" ./cmd/tinylane
 ls -l "$OUT"

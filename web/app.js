@@ -55,7 +55,7 @@ function kids(a,b){const bc=[...b.childNodes],ac=[...a.childNodes],keyed=bc.leng
   m.forEach(n=>n.remove());return}
  for(let i=0;i<bc.length;i++){if(i<ac.length)morph(ac[i],bc[i]);else a.appendChild(bc[i])}for(let i=bc.length;i<ac.length;i++)ac[i].remove()}
 function patch(el,html){if(!el)return;const t=document.createElement(el.tagName);t.innerHTML=html;trNode(t);kids(el,t)}
-const ptag=t=>t=='hysteria2'?'<span class="tag t-hy2">hy2</span>':t=='vless'?'<span class="tag t-vl">VLESS</span>':t=='socks'?'<span class="tag">SOCKS5</span>':t=='http'?'<span class="tag">HTTP</span>':`<span class="tag">${esc(t)}</span>`;
+const ptag=t=>t=='hysteria2'?'<span class="tag t-hy2">hy2</span>':t=='wireguard'?'<span class="tag t-wg">WG</span>':t=='vless'?'<span class="tag t-vl">VLESS</span>':t=='socks'?'<span class="tag">SOCKS5</span>':t=='http'?'<span class="tag">HTTP</span>':`<span class="tag">${esc(t)}</span>`;
 const egTag=d=>{const e=d&&d.egress;if(d&&d.eg_pending&&!(e&&e.ip))return '<span class="tag">出口检测中…</span>';if(e&&e.ip)return `<span class="tag" data-egt="${esc(d.name)}" title="${esc([e.org,e.city].filter(Boolean).join(' · ')+' · 点击重测')}">${esc(e.cc?e.cc+' ':'')}${esc(e.ip)}</span>`;if(e&&e.err)return `<span class="tag t-blk" data-egt="${esc(d.name)}" title="${esc(e.err)} · 点击重测">出口未测出</span>`;return ''};
 const nmRe=p=>{p=(p||'').trim();if(!p)return null;if(p.length>1&&p[0]=='/'&&p.endsWith('/')){try{const r=new RegExp(p.slice(1,-1),'i');return s=>r.test(s)}catch(e){return null}}const k=p.split(/[|,，]/).map(x=>x.trim().toLowerCase()).filter(Boolean);return k.length?s=>{s=s.toLowerCase();return k.some(x=>s.includes(x))}:null};
 function hdot(h){if(!h||!h.delay_at)return'idle';if(h.heavy_ok===false||h.fail_streak>0)return h.fail_streak>=3||h.heavy_fail>=3?'bad':'warn';return h.delay?'ok':'bad'}
@@ -219,7 +219,7 @@ function upSubQuotas(){if(S.tab!='sb'||!S.st?.subs?.length)return;S.st.subs.forE
 V.sb=()=>{const st=S.st;if(st.subs.length&&!S.subQAt&&!S.subQBusy)setTimeout(()=>syncSubQuota(false),0);return `<h2>订阅 <span class="mut">${st.subs.length} 个来源</span></h2>${st.subs.length?`<div class="cards-2">${st.subs.map((s,i)=>`<div class="card"><h3>${esc(s.name)}<span class="tag t-px">${s.count||0} 节点</span><span class="sp"></span><button class="btn ghost" style="height:28px;font-size:12.5px" data-es="${i}">编辑</button><button class="btn ghost dan" style="height:28px;font-size:12.5px" data-ds="${i}">删除</button></h3>${s.last_error?`<div class="banner bad"><span>上次自动更新失败：${esc(s.last_error)}</span></div>`:''}<div class="dev-metrics" style="grid-template-columns:minmax(0,1fr) minmax(0,1fr)"><div><small>上次更新</small><span class="mono kv-pair">${esc(s.updated||'从未')}</span></div><div><small>自动计划</small><span class="kv-pair">${AUTO[s.auto]||s.auto}</span></div></div><div data-sq="${i}">${subQuota(s)}</div><div class="row" style="margin-top:12px"><div class="mono mut" style="flex:1;min-width:0;font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(maskURL(s.url))}</div><button class="btn pri" data-upd="${i}">立即更新</button></div></div>`).join('')}</div>`:'<div class="card mut">还没有订阅，点下方按钮添加订阅地址即可自动导入节点。</div>'}
 <button class="btn dash" data-es="-1">＋ 添加订阅</button>
 <div class="card"><h3>导入设置</h3><div class="fld"><label>过滤信息条目（名称含这些的不导入，| 分隔）</label><input id="ix" value="${esc(st.import.exclude)}"></div><div class="set"><div>自动检测出口<div class="mut sm2">新节点导入后经该节点测一次出口 IP，一次只测一个</div></div><div class="sw ${st.import.egress_probe?'on':''}" id="iep"></div></div><div class="btns"><button class="btn pri" data-a="impset">保存</button><button class="btn" data-a="ixdef">恢复默认</button><button class="btn" data-a="egall">重测全部出口</button></div></div>
-<p class="mut sm2" style="margin:10px 2px">支持 Clash YAML、Base64 / 明文分享链接、sing-box JSON（hy2 / VLESS / VMess / Trojan / SS / TUIC / AnyTLS / SOCKS5 / HTTP）。手动节点永久保留；更新前先预览差异。</p>`};
+<p class="mut sm2" style="margin:10px 2px">支持 Clash YAML、Base64 / 明文分享链接、sing-box JSON（hy2 / WireGuard / VLESS / VMess / Trojan / SS / TUIC / AnyTLS / SOCKS5 / HTTP）。手动节点永久保留；更新前先预览差异。</p>`};
 const DT={phone:['phone','手机'],computer:['laptop','电脑'],tablet:['tablet','平板'],tv:['tv','电视/盒子'],other:['plug','其他']};
 function devIcon(d){if(d.type&&DT[d.type])return dsvg(DT[d.type][0]);const h=(d.hostname+' '+(d.name||'')).toLowerCase();return dsvg(/iphone|android|phone|redmi|xiaomi|huawei|oppo|vivo|手机/.test(h)?'phone':/ipad|pad|tab/.test(h)?'tablet':/mac|book|laptop|pc|desktop|win|电脑/.test(h)?'laptop':/tv|电视|box/.test(h)?'tv':'plug')}
 function sig(d){if(!d.wifi)return'';const v=d.signal,n=v>=-55?4:v>=-65?3:v>=-75?2:1,c=n>=3?'var(--ok)':n==2?'var(--warn)':'var(--bad)';return `<span class="sig" title="${v} dBm">${[1,2,3,4].map(i=>`<i style="height:${i*2.4+2}px;background:${i<=n?c:'var(--line)'}"></i>`).join('')}</span>`}
@@ -324,9 +324,14 @@ ${dirty?`<div class="banner"><span>规则已修改，保存后内核热重载</s
 <div class="dlist" data-rules="1">${rules.map((x,i)=>{const v=rv(x),open=S.rx[i],sh=open?v.vals:v.vals.slice(0,8),lk=!!x.pin;return `<div class="rule rc ${lk?'lock':'drow'} ${x.disabled?'off-c':''}" data-n="${i}" data-k="r${i}">${lk?`<div class="lk" title="固定规则，全局模式下也优先">${dsvg('lock')}</div>`:'<div class="hdl" title="长按拖动调整优先级">⋮⋮</div>'}<div class="body"><div class="row" style="gap:6px;flex-wrap:wrap"><b style="font-size:14.5px">${esc(relab(x.name||'未命名规则'))}</b><span style="white-space:nowrap">→ ${outTag(x.outbound)}</span>${x.pin?'<span class="tag t-warn">固定优先</span>':''}</div><div class="mut" style="font-size:11.5px;margin-top:4px">${v.vals.length} 项匹配${(()=>{const ap=[...new Set(v.vals.map(([k,t])=>k=='domain_keyword'?null:appOf(t)).filter(Boolean))];return ap.length>1?' · '+esc(ap.slice(0,6).join('、'))+(ap.length>6?' 等':''):''})()}</div><div class="vals">${sh.map(([k,t])=>`<span class="vchip${k=='domain_keyword'?' kw':k=='ip_cidr'?' ip':''}">${esc(t)}</span>`).join('')}${v.vals.length>8?`<button class="vchip more" data-rx="${i}">${open?'收起':'展开全部 '+v.vals.length+' 项'}</button>`:''}</div></div><div class="trail col"><div class="sw sm ${x.disabled?'':'on'}" data-ron="${i}"></div><div class="rule-acts"><button class="btn ghost ib" aria-label="编辑规则" title="编辑" data-redit="${i}">${dsvg('edit')}</button><button class="btn ghost dan ib" aria-label="删除规则" title="删除" data-rdel="${i}">${dsvg('trash')}</button></div></div></div>`}).join('')||'<p class="mut sm2">还没有自定义规则，点右上角「添加」</p>'}</div><p class="mut" style="font-size:11.5px;margin-top:8px">长按拖动调整优先级，点「编辑」可修改规则条件与去向。</p></div>
 ${rsCard()}
 <div class="card"><h3>内置规则 <span class="tag">固定顺序</span></h3>${[['私有地址 / 局域网 / 远程运维链路','direct'],['访客设备仅直连','direct'],['.cn 域名与 geosite:cn','direct'],['geoip:cn 国内 IP','direct'],['未匹配流量：国内 IP 直连，其余走主线路',S.st.main_group]].map(x=>`<div class="rule sys"><div>${x[0]}</div>${outTag(x[1])}</div>`).join('')}</div>`}
-function optCard(){const o=S.st.optimize;if(!o)return'';const q=o.sqm,nf=(k,l)=>`<div class="fld" style="margin:0"><label>${l}</label><input type="number" inputmode="numeric" min="1" max="10000" id="q_${k}" value="${q[k]}"></div>`;
+function optCard(){const o=S.st.optimize;if(!o)return'';const q=o.sqm,lp=o.lan_proxy||{enabled:false,port:7892,username:'',has_password:false,lan_ip:'192.168.1.1'},excl=(o.cn_bypass_exclude||[]).join('\n'),nf=(k,l)=>`<div class="fld" style="margin:0"><label>${l}</label><input type="number" inputmode="numeric" min="1" max="10000" id="q_${k}" value="${q[k]}"></div>`;
  return `<div class="card"><h3>转发与性能优化</h3>
 <div class="set"><div>国内 IP 内核直连<div class="mut sm2">共 ${o.cn4_count} 个国内网段由内核直接转发，全局代理时自动停用</div></div><div class="sw sm ${o.kernel_cn_bypass?'on':''}" id="o_by"></div></div>
+<div class="fld" style="margin:4px 0 10px"><label>核内直连排除段 · 每行一个 IPv4 / CIDR（防海外 IP 误判直连）</label><textarea id="o_ex" rows="2" class="mono rs-urls" spellcheck="false" autocapitalize="off" placeholder="例如 43.168.0.0/14">${esc(excl)}</textarea><div class="ex-chips"><button type="button" class="chip" data-exadd="43.168.0.0/14">＋ 腾讯云海外 (43.168.0.0/14)</button></div></div>
+<div class="set"><div>局域网代理端口<div class="mut sm2">${lp.enabled?`仅监听 LAN（${esc(lp.lan_ip)}:${lp.port||7892}），提供 HTTP / SOCKS5`:'面向局域网提供 HTTP / SOCKS5 混合代理，仅绑定 LAN IP'}</div></div><div class="sw sm ${lp.enabled?'on':''}" id="o_lp"></div></div>
+<div id="o_lpb" style="${lp.enabled?'':'display:none'};padding:4px 0 10px">
+<div class="row" style="gap:8px;align-items:flex-end;margin-bottom:8px"><div class="fld" style="width:96px;flex:none;margin:0"><label>端口</label><input type="number" inputmode="numeric" min="1024" max="65535" id="o_lpp" value="${lp.port||7892}"></div><div class="lp-addr" style="flex:1;min-width:0;margin:0;min-height:42px"><span class="mono" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(lp.lan_ip)}:${lp.port||7892}</span><button type="button" class="btn sm" data-cp="http://${esc(lp.lan_ip)}:${lp.port||7892}">复制</button></div></div>
+<div class="row" style="gap:8px"><div class="fld" style="flex:1;margin:0"><label>用户名 · 可选</label><input id="o_lpu" autocapitalize="off" spellcheck="false" value="${esc(lp.username||'')}" placeholder="留空无认证"></div><div class="fld" style="flex:1;margin:0"><label>密码 · 可选</label><input type="password" id="o_lpw" autocapitalize="off" spellcheck="false" placeholder="${lp.has_password?'已设密码，留空不变':'留空无认证'}"></div></div></div>
 <div class="set"><div>屏蔽 QUIC<div class="mut sm2">拦截海外代理流量的 UDP 443，强制回落 TCP 缓解限速与断流</div></div><div class="sw sm ${o.block_quic?'on':''}" id="o_bq"></div></div>
 <div class="set"><div>记录内核直连<div class="mut sm2">${o.kern?`活动 ${o.kern.active} · 近期 ${o.kern.ended}${o.kern.skipped?' · 已暂停':''}`:'在日志与设备页显示直连连接'}</div></div><div class="sw sm ${o.kernel_conn_log?'on':''}" id="o_kl"></div></div>
 <div class="set"><div>内核内存上限<div class="mut sm2">Go 堆软上限 ${MLMIN}–${MLMAX} MB，填 0 关闭，保存立即生效</div></div><div class="trail"><input type="number" inputmode="numeric" min="0" max="${MLMAX}" id="o_ml" value="${o.core_mem_limit_mb??40}" style="width:70px;text-align:right"><span class="mut sm2">MB</span></div></div>
@@ -342,7 +347,7 @@ function dnsCard(){const b=S.st.basic,ro=v=>`<span class="rov">${esc(v)}</span>`
 <div class="fld"><label>国内上游 DNS · 每行一个</label><textarea id="d_cn" rows="2" class="mono" spellcheck="false" autocapitalize="off">${esc((b.dns_cn||[]).join('\n'))}</textarea></div>
 <div class="fld"><label>国外上游 DNS · 支持 DoH / IP</label><textarea id="d_fg" rows="2" class="mono" spellcheck="false" autocapitalize="off">${esc((b.dns_foreign||[]).join('\n'))}</textarea></div>
 <div class="set"><div>DNS 乐观缓存<div class="mut sm2">TTL 过期先 0ms 返回旧缓存并后台刷新，网页秒开</div></div><div class="sw sm ${b.dns_optimistic!==false?'on':''}" id="d_opt"></div></div>
-<div class="set"><div>DNS 缓存上限<div class="mut sm2">控制缓存条目防内存漂移（128–32768，-1 不限）</div></div><div class="trail"><input type="number" inputmode="numeric" min="-1" max="32768" id="d_cap" value="${b.dns_cache_capacity??2048}" style="width:78px;text-align:right"><span class="mut sm2">条</span></div></div>
+<div class="set"><div>DNS 缓存上限<div class="mut sm2">控制缓存条目防内存漂移（128–32768，-1 不限）</div></div><div class="trail"><input type="number" inputmode="numeric" min="-1" max="32768" id="d_cap" value="${b.dns_cache_capacity??2048}" style="width:78px;text-align:right"><span class="mut sm2">条目</span></div></div>
 <div class="fld" style="margin-top:8px"><label>自定义 Hosts · 每行「域名 IP」，如 nas.home 192.168.1.50</label><textarea id="d_hosts" rows="3" class="mono rs-urls" spellcheck="false" autocapitalize="off" placeholder="nas.home 192.168.1.50">${esc(hostsTxt)}</textarea></div>
 <div class="set"><div>内核日志级别</div><div class="seg" id="d_ll">${[['error','仅错误'],['warn','警告'],['info','详细']].map(([k,n])=>`<button data-ll="${k}" class="${ll==k?'on':''}">${n}</button>`).join('')}</div></div>
 <div class="btns"><button class="btn pri" id="d_save">保存并重载</button></div>
@@ -526,8 +531,14 @@ function initDelegate(){const v=$('#view');
   if((e=hit('[data-ln]'))){setLang(e.dataset.ln);return}
   if((e=hit('#iep'))){S.impEdit=1;e.classList.toggle('on');return}
   if((e=hit('#o_by'))||(e=hit('#o_bq'))||(e=hit('#o_kl'))||(e=hit('#d_opt'))){S.optEdit=1;e.classList.toggle('on');return}
+  if((e=hit('#o_lp'))){S.optEdit=1;e.classList.toggle('on');$('#o_lpb').style.display=e.classList.contains('on')?'':'none';return}
+  if((e=hit('[data-exadd]'))){const ta=$('#o_ex');if(!ta)return;const v=e.dataset.exadd,ls=ta.value.split(/[\n,，\s]+/).map(x=>x.trim()).filter(Boolean);if(!ls.includes(v)){ls.push(v);ta.value=ls.join('\n');S.optEdit=1;toast('已填入排除段，请点保存')}else toast('该网段已在列表中');return}
+  if((e=hit('[data-cp]'))){const txt=e.dataset.cp;try{if(navigator.clipboard)await navigator.clipboard.writeText(txt);else{const t=document.createElement('textarea');t.value=txt;document.body.appendChild(t);t.select();document.execCommand('copy');t.remove()}toast('✓ 已复制代理地址')}catch(_){toast(txt)}return}
   if((e=hit('#o_sq'))){S.optEdit=1;e.classList.toggle('on');$('#o_rates').style.display=e.classList.contains('on')?'':'none';return}
-  if((e=hit('#o_save'))){const oq=$('#o_sq'),ob=$('#o_by'),K=['dl_min','dl_base','dl_max','ul_min','ul_base','ul_max'],q={enabled:oq.classList.contains('on'),iface:st.optimize.sqm.iface};K.forEach(k=>q[k]=+$('#q_'+k).value);S.optEdit=0;return act('/optimize',{sqm:q,kernel_cn_bypass:ob.classList.contains('on'),block_quic:$('#o_bq')?.classList.contains('on')||false,direct_connect_timeout_s:+$('#o_to').value,...($('#o_ml')?{core_mem_limit_mb:+$('#o_ml').value}:{}),...($('#o_kl')?{kernel_conn_log:$('#o_kl').classList.contains('on')}:{})},'已保存',e)}
+  if((e=hit('#o_save'))){const oq=$('#o_sq'),ob=$('#o_by'),K=['dl_min','dl_base','dl_max','ul_min','ul_base','ul_max'],q={enabled:oq.classList.contains('on'),iface:st.optimize.sqm.iface};K.forEach(k=>q[k]=+$('#q_'+k).value);
+   const excl=($('#o_ex')?.value||'').split(/[\n,，\s]+/).map(x=>x.trim()).filter(Boolean);
+   const lp={enabled:!!$('#o_lp')?.classList.contains('on'),port:+$('#o_lpp')?.value||7892,username:($('#o_lpu')?.value||'').trim(),password:$('#o_lpw')?.value||''};
+   S.optEdit=0;return act('/optimize',{sqm:q,kernel_cn_bypass:ob.classList.contains('on'),cn_bypass_exclude:excl,lan_proxy:lp,block_quic:$('#o_bq')?.classList.contains('on')||false,direct_connect_timeout_s:+$('#o_to').value,...($('#o_ml')?{core_mem_limit_mb:+$('#o_ml').value}:{}),...($('#o_kl')?{kernel_conn_log:$('#o_kl').classList.contains('on')}:{})},'已保存',e)}
   if((e=hit('#nf_on'))||(e=hit('[data-nf]'))){S.optEdit=1;e.classList.toggle('on');return}
   if((e=hit('#nf_save'))){const on=k=>!!document.querySelector(`[data-nf=${k}]`)?.classList.contains('on');S.optEdit=0;return act('/notify/save',{enabled:!!$('#nf_on')?.classList.contains('on'),url:$('#nf_url')?.value.trim()||'',on_error:on('err'),on_sub_fail:on('sub'),on_new_dev:on('dev'),on_update:on('upd')},'推送设置已保存',e)}
   if((e=hit('#nf_test'))){const r=await act('/notify/test',{url:$('#nf_url')?.value.trim()||''},null,e);if(r)toast(`✓ 已通过 ${r.provider} 发送测试通知`);return}
@@ -557,7 +568,7 @@ function initDelegate(){const v=$('#view');
   else if(id=='fq'){S.q=ev.target.value;upLog(true)}
   else if(id=='bq'){S.bq=ev.target.value;upLog(true)}
   else if(id=='hq'){S.hq=ev.target.value;clearTimeout(S.hqt);S.hqt=setTimeout(loadHist,400)}
-  else if(ev.target.closest('#o_rates')||['o_ml','o_to','a_rt','a_wd','a_cn','a_bm','nf_url','d_cn','d_fg','d_cap','d_hosts','w_int','w_hvy','w_fail','w_rec','w_hold','w_url'].includes(id))S.optEdit=1;
+  else if(ev.target.closest('#o_rates')||['o_ex','o_lpp','o_lpu','o_lpw','o_ml','o_to','a_rt','a_wd','a_cn','a_bm','nf_url','d_cn','d_fg','d_cap','d_hosts','w_int','w_hvy','w_fail','w_rec','w_hold','w_url'].includes(id))S.optEdit=1;
  });
  v.addEventListener('change',ev=>{if(ev.target.id=='hd'){S.hip=ev.target.value;loadHist()}else if(ev.target.id=='bd'){S.bip=ev.target.value;upLog(true)}});
 }
@@ -580,10 +591,54 @@ function editGroup(gi){const nw=gi<0,g=nw?{name:'',type:'failover',members:[],fi
    act(nw?'/group/add':'/group',b,nw?'组已创建':nn!=g.name?'组名与配置已保存':'已保存',e.target).then(r=>{if(!r)return;if(!nw&&nn!=g.name){if(S.gCol[g.name]){S.gCol[nn]=1;delete S.gCol[g.name];LS.tl_gcol=JSON.stringify(S.gCol)}if(S.gExp[g.name]){S.gExp[nn]=1;delete S.gExp[g.name]}}m.remove();render()})}})}
 function detourOpts(sel,selfName){const st=S.st;
  return `<option value="">直连出站（不使用链式代理）</option>${st.groups.map(g=>`<option value="${esc(g.name)}">前置组：${esc(gl(g))}</option>`).join('')}${st.nodes.filter(n=>n.name!=selfName).map(n=>`<option value="${esc(n.name)}">前置节点：${esc(n.name)}</option>`).join('')}`.replace(`value="${esc(sel||'')}"`,`value="${esc(sel||'')}" selected`)}
+function qrSVG(str){
+ const data=Array.from(new TextEncoder().encode(str));
+ const T=[[7,1,19,0,0],[10,1,34,0,0],[15,1,55,0,0],[20,1,80,0,0],[26,1,108,0,0],[18,2,68,0,0],[20,2,78,0,0],[24,2,97,0,0],[30,2,116,0,0],[18,2,68,2,69],[20,4,81,0,0],[24,2,92,2,93],[26,4,107,0,0],[30,3,115,1,116],[22,5,87,1,88],[24,5,98,1,99],[28,1,107,5,108],[30,5,120,1,121],[28,3,113,4,114],[28,3,107,5,108]];
+ let ver=0;for(let v=1;v<=T.length;v++){const[,b1,d1,b2,d2]=T[v-1];if(data.length<=b1*d1+b2*d2-(v<10?2:3)){ver=v;break}}
+ if(!ver)return'';
+ const[ec,b1,d1,b2,d2]=T[ver-1],dc=b1*d1+b2*d2,N=17+4*ver,bits=[],push=(val,len)=>{for(let i=len-1;i>=0;i--)bits.push((val>>i)&1)};
+ push(4,4);push(data.length,ver<10?8:16);data.forEach(b=>push(b,8));push(0,Math.min(4,dc*8-bits.length));while(bits.length&7)bits.push(0);
+ const cw=[];for(let i=0;i<bits.length;i+=8){let x=0;for(let j=0;j<8;j++)x=(x<<1)|bits[i+j];cw.push(x)}
+ for(let p=0;cw.length<dc;p++)cw.push(p&1?0x11:0xec);
+ const exp=new Uint8Array(512),log=new Uint8Array(256);for(let x=1,i=0;i<255;i++){exp[i]=exp[i+255]=x;log[x]=i;x<<=1;if(x&256)x^=0x11d}
+ const mul=(a,b)=>a&&b?exp[log[a]+log[b]]:0;let gen=[1];
+ for(let i=0;i<ec;i++){const ng=new Array(gen.length+1).fill(0);for(let j=0;j<gen.length;j++){ng[j]^=gen[j];ng[j+1]^=mul(gen[j],exp[i])}gen=ng}
+ const rs=blk=>{const r=new Uint8Array(ec);for(const b of blk){const f=b^r[0];for(let i=0;i<ec-1;i++)r[i]=r[i+1]^mul(gen[i+1],f);r[ec-1]=mul(gen[ec],f)}return r};
+ const dB=[],eB=[];let off=0;for(let i=0;i<b1+b2;i++){const sz=i<b1?d1:d2,bl=cw.slice(off,off+sz);off+=sz;dB.push(bl);eB.push(rs(bl))}
+ const all=[];for(let i=0;i<Math.max(d1,d2);i++)for(const b of dB)if(i<b.length)all.push(b[i]);for(let i=0;i<ec;i++)for(const b of eB)all.push(b[i]);
+ const M=Array.from({length:N},()=>new Uint8Array(N)),F=Array.from({length:N},()=>new Uint8Array(N)),set=(r,c,v)=>{if(r>=0&&r<N&&c>=0&&c<N){M[r][c]=v?1:0;F[r][c]=1}};
+ const fin=(r,c)=>{for(let dr=-1;dr<=7;dr++)for(let dc=-1;dc<=7;dc++){const d=Math.max(Math.abs(dr-3),Math.abs(dc-3));set(r+dr,c+dc,d!==2&&d<=3)}};
+ fin(0,0);fin(0,N-7);fin(N-7,0);for(let i=8;i<N-8;i++){set(6,i,!(i&1));set(i,6,!(i&1))}set(4*ver+9,8,1);
+ if(ver>=2){const cnt=Math.floor(ver/7)+2,step=cnt==2?N-13:Math.ceil((N-13)/(cnt-1)/2)*2,pos=[6];for(let p=N-7;pos.length<cnt;p-=step)pos.splice(1,0,p);
+  for(const r of pos)for(const c of pos){if((r<9&&c<9)||(r<9&&c>=N-8)||(r>=N-8&&c<9))continue;for(let dr=-2;dr<=2;dr++)for(let dc=-2;dc<=2;dc++)set(r+dr,c+dc,Math.max(Math.abs(dr),Math.abs(dc))!==1)}}
+ for(let i=0;i<9;i++){F[8][i]=1;F[i][8]=1}for(let i=0;i<8;i++){F[8][N-1-i]=1;F[N-1-i][8]=1}
+ if(ver>=7){let v=ver<<12;for(let i=17;i>=12;i--)if(v&(1<<i))v^=0x1f25<<(i-12);const vb=(ver<<12)|v;for(let i=0;i<18;i++){const b=(vb>>i)&1,a=Math.floor(i/3),c=N-11+(i%3);set(a,c,b);set(c,a,b)}}
+ let bi=0,dir=-1;for(let col=N-1;col>0;col-=2){if(col===6)col--;for(let r=dir<0?N-1:0;r>=0&&r<N;r+=dir)for(let k=0;k<2;k++){const c=col-k;if(!F[r][c]){M[r][c]=((all[bi>>3]||0)>>(7-(bi&7)))&1;bi++}}dir=-dir}
+ const mf=[(r,c)=>(r+c)%2==0,(r,c)=>r%2==0,(r,c)=>c%3==0,(r,c)=>(r+c)%3==0,(r,c)=>((r>>1)+Math.floor(c/3))%2==0,(r,c)=>((r*c)%2+(r*c)%3)==0,(r,c)=>(((r*c)%2+(r*c)%3)%2)==0,(r,c)=>(((r+c)%2+(r*c)%3)%2)==0];
+ const p1=[[0,8],[1,8],[2,8],[3,8],[4,8],[5,8],[7,8],[8,8],[8,7],[8,5],[8,4],[8,3],[8,2],[8,1],[8,0]];
+ let best=null,bestP=1e9;
+ for(let mk=0;mk<8;mk++){
+  const mat=M.map((row,r)=>Uint8Array.from(row,(v,c)=>F[r][c]?v:(mf[mk](r,c)?v^1:v)));
+  let d=(1<<3)|mk,rm=d<<10;for(let i=14;i>=10;i--)if(rm&(1<<i))rm^=0x537<<(i-10);const f=((d<<10)|rm)^0x5412;
+  for(let i=0;i<15;i++){const b=(f>>i)&1;mat[p1[i][0]][p1[i][1]]=b;if(i<8)mat[8][N-1-i]=b;else mat[N-15+i][8]=b}
+  let pen=0,dk=0;for(let r=0;r<N;r++){let rc=1,cc=1;for(let c=0;c<N;c++){dk+=mat[r][c];if(c){if(mat[r][c]===mat[r][c-1])rc++;else{if(rc>=5)pen+=rc-2;rc=1}if(mat[c][r]===mat[c-1][r])cc++;else{if(cc>=5)pen+=cc-2;cc=1}}if(r<N-1&&c<N-1&&mat[r][c]===mat[r][c+1]&&mat[r][c]===mat[r+1][c]&&mat[r][c]===mat[r+1][c+1])pen+=3}if(rc>=5)pen+=rc-2;if(cc>=5)pen+=cc-2}
+  pen+=Math.floor(Math.abs(dk*100/(N*N)-50)/5)*10;if(pen<bestP){bestP=pen;best=mat}
+ }
+ let d='';for(let r=0;r<N;r++)for(let c=0;c<N;c++)if(best[r][c]){let w=1;while(c+w<N&&best[r][c+w])w++;d+=`M${c+4} ${r+4}h${w}v1h-${w}z`;c+=w-1}
+ return `<svg viewBox="0 0 ${N+8} ${N+8}" role="img" aria-label="QR Code"><rect width="100%" height="100%" fill="#fff"/><path fill="#111" d="${d}"/></svg>`;
+}
 function addNode(){sheet(`<h3>添加节点</h3>
-<div class="seg" id="an_t" style="margin-bottom:10px"><button data-v="link" class="on">分享链接</button><button data-v="socks">SOCKS5 / HTTP 落地</button></div>
-<div id="an_link"><div class="fld"><label>分享链接</label><textarea rows="3" class="mono rs-urls" id="lk" placeholder="vless://… hy2://… trojan://… ss://… socks5://user:pass@ip:port#落地"></textarea></div>
+<div class="seg" id="an_t" style="margin-bottom:10px"><button data-v="link" class="on">分享链接</button><button data-v="wg">WireGuard</button><button data-v="socks">SOCKS5 / HTTP</button></div>
+<div id="an_link"><div class="fld"><label>分享链接</label><textarea rows="3" class="mono rs-urls" id="lk" placeholder="vless://… hy2://pass@host:20000-40000/… wireguard://… socks5://user:pass@ip:port#落地"></textarea></div>
 <div class="fld"><label>名称 · 可选</label><input id="nn" placeholder="留空使用链接内名称"></div></div>
+<div id="an_wg" style="display:none">
+<div class="fld"><label>粘贴 WireGuard .conf 配置（可选 · 一键自动填入下方）</label><textarea rows="3" class="mono rs-urls" id="wg_conf" spellcheck="false" placeholder="[Interface]&#10;PrivateKey = …&#10;Address = 172.16.0.2/32&#10;[Peer]&#10;PublicKey = …&#10;Endpoint = engage.cloudflareclient.com:2408"></textarea></div>
+<div class="row" style="gap:8px"><div class="fld" style="flex:2"><label>Endpoint 主机</label><input id="wg_h" class="mono" placeholder="engage.cloudflareclient.com"></div><div class="fld" style="flex:1"><label>端口</label><input id="wg_pt" type="number" inputmode="numeric" placeholder="2408"></div></div>
+<div class="fld"><label>PrivateKey（私钥）</label><input id="wg_priv" class="mono" autocapitalize="off" spellcheck="false"></div>
+<div class="fld"><label>PublicKey（对端公钥）</label><input id="wg_pub" class="mono" autocapitalize="off" spellcheck="false"></div>
+<div class="row" style="gap:8px"><div class="fld" style="flex:2"><label>内网地址 Address</label><input id="wg_addr" class="mono" placeholder="172.16.0.2/32"></div><div class="fld" style="flex:1"><label>MTU</label><input id="wg_mtu" type="number" inputmode="numeric" value="1280"></div></div>
+<div class="row" style="gap:8px"><div class="fld" style="flex:1"><label>Reserved · 可选</label><input id="wg_res" class="mono" placeholder="如 1,2,3"></div><div class="fld" style="flex:1"><label>PresharedKey · 可选</label><input id="wg_psk" class="mono" autocapitalize="off" spellcheck="false"></div></div>
+<div class="fld"><label>节点名称</label><input id="wg_n" placeholder="例如：WARP 落地 / 家宽 WG"></div></div>
 <div id="an_socks" style="display:none">
 <div class="fld"><label>快捷解析（可选）· 粘贴 IP:端口:用户:密码 一键拆分</label><input id="sk_q" class="mono" placeholder="198.51.100.88:1080:user:pass"></div>
 <div class="fld"><label>协议</label><div class="seg" id="sk_p"><button data-v="socks5" class="on">SOCKS5</button><button data-v="http">HTTP</button><button data-v="https">HTTPS</button></div></div>
@@ -591,17 +646,33 @@ function addNode(){sheet(`<h3>添加节点</h3>
 <div class="row" style="gap:8px"><div class="fld" style="flex:1"><label>用户名 · 可选</label><input id="sk_u" autocapitalize="off" spellcheck="false"></div><div class="fld" style="flex:1"><label>密码 · 可选</label><input id="sk_pw" autocapitalize="off" spellcheck="false"></div></div>
 <div class="fld"><label>节点名称</label><input id="sk_n" placeholder="例如：美国住宅落地"></div></div>
 <div class="fld"><label>前置代理（链式落地 · 可选）</label><select id="an_dt">${detourOpts('','')}</select></div>
-<p class="mut" style="font-size:11.5px;margin-bottom:8px">支持 hy2 / VLESS / VMess / Trojan / SS / TUIC / AnyTLS / SOCKS5 / HTTP；设置前置代理可实现「机场中转 → 干净落地」。</p>
+<p class="mut" style="font-size:11.5px;margin-bottom:8px">支持 hy2（含端口跳跃）/ WireGuard / VLESS / VMess / Trojan / SS / TUIC / AnyTLS / SOCKS5 / HTTP；设置前置代理可实现「机场中转 → 干净落地」。</p>
 <div class="btns"><button class="btn pri" id="ok">添加节点</button><button class="btn" id="cn">取消</button></div>`,
  m=>{let mode='link';
   const q=s=>m.querySelector(s);
   q('#cn').onclick=()=>m.remove();
-  m.querySelectorAll('#an_t button').forEach(b=>b.onclick=()=>{mode=b.dataset.v;m.querySelectorAll('#an_t button').forEach(x=>x.classList.toggle('on',x==b));q('#an_link').style.display=mode=='link'?'':'none';q('#an_socks').style.display=mode=='socks'?'':'none'});
+  m.querySelectorAll('#an_t button').forEach(b=>b.onclick=()=>{mode=b.dataset.v;m.querySelectorAll('#an_t button').forEach(x=>x.classList.toggle('on',x==b));q('#an_link').style.display=mode=='link'?'':'none';q('#an_wg').style.display=mode=='wg'?'':'none';q('#an_socks').style.display=mode=='socks'?'':'none'});
   m.querySelectorAll('#sk_p button').forEach(b=>b.onclick=()=>m.querySelectorAll('#sk_p button').forEach(x=>x.classList.toggle('on',x==b)));
   q('#sk_q').oninput=e=>{const ps=e.target.value.trim().split(':');if(ps.length>=2&&/^\d+$/.test(ps[1])){q('#sk_h').value=ps[0];q('#sk_pt').value=ps[1];if(ps[2])q('#sk_u').value=ps[2];if(ps.length>=4)q('#sk_pw').value=ps.slice(3).join(':')}};
+  q('#wg_conf').oninput=e=>{
+   const kv={};e.target.value.split(/\r?\n/).forEach(raw=>{const ln=raw.replace(/[#;].*$/,'').trim(),i=ln.indexOf('=');if(i>0)kv[ln.slice(0,i).trim().toLowerCase()]=ln.slice(i+1).trim()});
+   if(kv.privatekey)q('#wg_priv').value=kv.privatekey;
+   if(kv.publickey)q('#wg_pub').value=kv.publickey;
+   if(kv.address)q('#wg_addr').value=kv.address;
+   if(kv.presharedkey)q('#wg_psk').value=kv.presharedkey;
+   if(kv.reserved)q('#wg_res').value=kv.reserved;
+   if(kv.mtu&&/^\d+$/.test(kv.mtu))q('#wg_mtu').value=kv.mtu;
+   if(kv.endpoint){const m2=kv.endpoint.match(/^(\[[^\]]+\]|[^:]+):(\d+)$/);if(m2){q('#wg_h').value=m2[1].replace(/^\[|\]$/g,'');q('#wg_pt').value=m2[2]}}
+  };
   q('#ok').onclick=e=>{
    const detour=q('#an_dt').value;
-   const body=mode=='link'?{link:q('#lk').value,name:q('#nn').value,detour}:{manual:{type:q('#sk_p .on')?.dataset.v||'socks5',server:q('#sk_h').value.trim(),port:+q('#sk_pt').value||0,username:q('#sk_u').value.trim(),password:q('#sk_pw').value,name:q('#sk_n').value.trim()},detour};
+   let body;
+   if(mode=='link')body={link:q('#lk').value,name:q('#nn').value,detour};
+   else if(mode=='wg'){
+    const h=q('#wg_h').value.trim(),pt=+q('#wg_pt').value||0,priv=q('#wg_priv').value.trim(),pub=q('#wg_pub').value.trim();
+    if(!h&&!priv&&q('#wg_conf').value.trim())body={wg_conf:q('#wg_conf').value.trim(),name:q('#wg_n').value.trim(),detour};
+    else body={manual:{type:'wireguard',server:h,port:pt,private_key:priv,public_key:pub,address:q('#wg_addr').value.trim(),pre_shared_key:q('#wg_psk').value.trim(),reserved:q('#wg_res').value.trim(),mtu:+q('#wg_mtu').value||1280,name:q('#wg_n').value.trim()},detour};
+   }else body={manual:{type:q('#sk_p .on')?.dataset.v||'socks5',server:q('#sk_h').value.trim(),port:+q('#sk_pt').value||0,username:q('#sk_u').value.trim(),password:q('#sk_pw').value,name:q('#sk_n').value.trim()},detour};
    act('/node/add',body,'已添加，正在检测出口',e.target).then(r=>{if(r)m.remove()});
   }})}
 function detourSheet(name){const d=nodeBy(name);
@@ -616,8 +687,8 @@ async function shareNodeSheet(name){
  const m=sheet(`<h3>分享节点 · ${esc(name)}</h3><div id="sh_b"><p class="mut sm2" style="padding:14px 0;text-align:center">正在生成标准分享链接…</p></div><div class="btns" id="sh_ft"><button class="btn" id="sh_x">关闭</button></div>`,m=>{m.querySelector('#sh_x').onclick=()=>m.remove()});
  try{
   const r=await A('/node/share',{name});if(!m.isConnected)return;
-  const b=m.querySelector('#sh_b'),ft=m.querySelector('#sh_ft');
-  b.innerHTML=`<p class="mut sm2" style="margin-bottom:8px">可直接导入 Shadowrocket / sing-box / v2rayN 等客户端（含节点密钥，请妥善保管）。</p><textarea id="sh_lk" class="mono rs-urls" rows="4" readonly>${esc(r.link)}</textarea>${r.detour?`<div class="mut sm2" style="margin-top:6px">链式前置：${esc(r.detour)}</div>`:''}`;
+  const b=m.querySelector('#sh_b'),ft=m.querySelector('#sh_ft'),qr=qrSVG(r.link);
+  b.innerHTML=`${qr?`<div class="qr-box">${qr}</div>`:''}<p class="mut sm2" style="margin-bottom:8px">扫码或复制即可导入 Shadowrocket / sing-box / v2rayN 等客户端（含节点密钥，请妥善保管）。</p><textarea id="sh_lk" class="mono rs-urls" rows="3" readonly>${esc(r.link)}</textarea>${r.detour?`<div class="mut sm2" style="margin-top:6px">链式前置：${esc(r.detour)}</div>`:''}`;
   ft.innerHTML=`<button class="btn pri" id="sh_cp">复制分享链接</button><button class="btn" id="sh_x">关闭</button>`;
   trNode(b);trNode(ft);
   ft.querySelector('#sh_x').onclick=()=>m.remove();

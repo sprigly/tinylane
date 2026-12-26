@@ -96,6 +96,10 @@ type Config struct {
 	DirectTimeoutS int `json:"direct_connect_timeout_s,omitempty"`
 	// BlockQUIC：拒绝走代理的 QUIC（UDP 443），强制视频/网页回退 TCP 代理，减少卡顿与路由器 CPU 占用
 	BlockQUIC bool `json:"block_quic,omitempty"`
+	// CNBypassExclude：核内直连排除段（跳过 nft @cn4 与 geoip-cn 直连，用于修复被误判的海外云段如腾讯云海外 43.168.0.0/14）
+	CNBypassExclude []string `json:"cn_bypass_exclude,omitempty"`
+	// LANProxy：面向局域网的 HTTP/SOCKS5 混合代理入站（严格绑定到 LAN IP，绝不监听 0.0.0.0）
+	LANProxy LANProxyConf `json:"lan_proxy,omitempty"`
 	// SQM：WAN 口 cake 整形 + cake-autorate（缺省关；单位 Mbit）
 	SQM       SQMConfig `json:"sqm"`
 	CacheFile string    `json:"cache_file"` // tmpfs，记住手动选择的节点
@@ -272,6 +276,13 @@ type SQMConfig struct {
 	ULMin   int    `json:"ul_min"`
 	ULBase  int    `json:"ul_base"`
 	ULMax   int    `json:"ul_max"`
+}
+
+type LANProxyConf struct {
+	Enabled  bool   `json:"enabled"`
+	Port     int    `json:"port,omitempty"` // 缺省 7892，严格绑定到 LAN 接口 IPv4
+	Username string `json:"username,omitempty"`
+	Password string `json:"password,omitempty"`
 }
 
 type Device struct {
@@ -468,6 +479,7 @@ func (c *Config) applyDefaults() {
 	defi(&c.HY2MTUFix.InitialPacketSize, 1200)
 	def(&c.CacheFile, "/tmp/tinylane/cache.db")
 	def(&c.ProbeListen, "127.0.0.1:7891")
+	defi(&c.LANProxy.Port, 7892)
 	defi(&c.Panel.SessionHours, 168)
 	w := &c.Watchdog
 	defi(&w.Interval, 60)
@@ -551,6 +563,40 @@ func (c *Config) validate() error {
 	}
 	if c.ProbeListen == c.MixedListen && c.MixedListen != "" {
 		return fmt.Errorf("probe_listen 不能和 mixed_listen 相同")
+	}
+	if c.LANProxy.Enabled {
+		if c.LANProxy.Port < 1024 || c.LANProxy.Port > 65535 {
+			return fmt.Errorf("局域网代理端口须在 1024–65535 之间")
+		}
+		if c.LANProxy.Port == c.TProxyPort || c.LANProxy.Port == c.DNSPort {
+			return fmt.Errorf("局域网代理端口 %d 与内部端口冲突", c.LANProxy.Port)
+		}
+		usedPorts := []string{c.MixedListen, c.ProbeListen, c.ClashAPI.Listen}
+		if len(c.Panel.Listen) > 0 {
+			usedPorts = append(usedPorts, c.Panel.Listen...)
+		} else {
+			usedPorts = append(usedPorts, "0.0.0.0:9999")
+		}
+		for _, l := range usedPorts {
+			if l == "" {
+				continue
+			}
+			if _, ps, ok := strings.Cut(l, ":"); ok && ps == fmt.Sprintf("%d", c.LANProxy.Port) {
+				return fmt.Errorf("局域网代理端口 %d 与已有监听端口冲突", c.LANProxy.Port)
+			}
+		}
+		if c.LANProxy.Password != "" && strings.TrimSpace(c.LANProxy.Username) == "" {
+			return fmt.Errorf("局域网代理设置了密码时必须填写用户名")
+		}
+		if strings.ContainsAny(c.LANProxy.Username, " \t\r\n:") || strings.ContainsAny(c.LANProxy.Password, "\r\n") {
+			return fmt.Errorf("局域网代理用户名或密码包含非法字符")
+		}
+	}
+	for _, s := range c.CNBypassExclude {
+		p, err := parsePrefix(s)
+		if err != nil || !p.Addr().Is4() {
+			return fmt.Errorf("核内直连排除段 %q 无效（请输入 IPv4 或 CIDR，如 43.168.0.0/14）", s)
+		}
 	}
 	for _, l := range c.Panel.Listen {
 		ap, err := netip.ParseAddrPort(l)

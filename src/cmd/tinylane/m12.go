@@ -123,8 +123,50 @@ func nodeToShareLink(n Node) (string, error) {
 		return "", fmt.Errorf("节点配置为空")
 	}
 	typ := strings.ToLower(str(ob, "type"))
+	if typ == "wireguard" {
+		peers, _ := ob["peers"].([]any)
+		var peer map[string]any
+		if len(peers) > 0 {
+			peer, _ = peers[0].(map[string]any)
+		}
+		if peer == nil {
+			return "", fmt.Errorf("WireGuard 节点缺少 peer 配置")
+		}
+		srv, port := str(peer, "address"), num(peer, "port")
+		if srv == "" || port <= 0 {
+			return "", fmt.Errorf("WireGuard 节点缺少服务器地址或端口")
+		}
+		q := url.Values{}
+		if pk := str(peer, "public_key"); pk != "" {
+			q.Set("publickey", pk)
+		}
+		if psk := str(peer, "pre_shared_key"); psk != "" {
+			q.Set("presharedkey", psk)
+		}
+		if addrs := strList(ob["address"]); len(addrs) > 0 {
+			q.Set("address", strings.Join(addrs, ","))
+		}
+		if mtu := num(ob, "mtu"); mtu > 0 {
+			q.Set("mtu", strconv.Itoa(mtu))
+		}
+		if res := parseWGReserved(peer["reserved"]); len(res) == 3 {
+			q.Set("reserved", fmt.Sprintf("%d,%d,%d", res[0], res[1], res[2]))
+		}
+		if dt := n.Detour(); dt != "" {
+			q.Set("detour", dt)
+		}
+		return fmt.Sprintf("wireguard://%s@%s?%s#%s",
+			url.PathEscape(str(ob, "private_key")),
+			net.JoinHostPort(srv, strconv.Itoa(port)),
+			q.Encode(), url.QueryEscape(n.Name)), nil
+	}
 	srv := str(ob, "server")
 	port := num(ob, "server_port")
+	if typ == "hysteria2" && port <= 0 {
+		if sp := strList(ob["server_ports"]); len(sp) > 0 {
+			_, port = parseHy2Ports(strings.Join(sp, ","))
+		}
+	}
 	if srv == "" || port <= 0 {
 		return "", fmt.Errorf("节点缺少服务器地址或端口")
 	}
@@ -224,6 +266,20 @@ func nodeToShareLink(n Node) (string, error) {
 			if pw := str(om, "password"); pw != "" {
 				q.Set("obfs-password", pw)
 			}
+		}
+		if sp := strList(ob["server_ports"]); len(sp) > 0 {
+			var mp []string
+			for _, x := range sp {
+				if a, b, ok := strings.Cut(x, ":"); ok && a == b {
+					mp = append(mp, a)
+				} else {
+					mp = append(mp, strings.ReplaceAll(x, ":", "-"))
+				}
+			}
+			q.Set("mport", strings.Join(mp, ","))
+		}
+		if hi := str(ob, "hop_interval"); hi != "" {
+			q.Set("hop_interval", hi)
 		}
 		return fmt.Sprintf("hysteria2://%s@%s%s#%s", url.PathEscape(str(ob, "password")), hostPort, encodeQS(), frag), nil
 	case "trojan":
@@ -659,7 +715,7 @@ func (d *Daemon) diagnose(rawHost, srcIP string) (map[string]any, error) {
 			}
 		}
 	}
-	cnBypass := c.Mode == "rule" && (c.KernelCNBypass == nil || *c.KernelCNBypass) && cnHit && outbound == "direct"
+	cnBypass := c.Mode == "rule" && (c.KernelCNBypass == nil || *c.KernelCNBypass) && cnHit && outbound == "direct" && !anyInCIDRs(ips, c.CNBypassExclude)
 	return map[string]any{
 		"host":       host,
 		"ips":        ips,
@@ -795,6 +851,16 @@ func diagnoseRuleEx(c *Config, host string, ips []string, srcIP, srcMAC string, 
 		} else if skipped {
 			skippedRS = append(skippedRS, "geosite-cn.srs")
 		}
+	}
+	if len(c.CNBypassExclude) > 0 && anyInCIDRs(ips, c.CNBypassExclude) {
+		if devEntry != nil && devEntry.Mode == "intl" {
+			g := devEntry.Group
+			if g == "" {
+				g = c.MainGroup
+			}
+			return "核内直连排除段（跳过 geoip-cn → 设备国外组）", g, skippedRS
+		}
+		return "核内直连排除段（跳过 geoip-cn 直连）", c.MainGroup, skippedRS
 	}
 	if cnHit {
 		return "内置规则：geoip-cn（国内 IP 直连）", "direct", skippedRS

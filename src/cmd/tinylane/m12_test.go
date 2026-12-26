@@ -448,3 +448,205 @@ func TestChainedDetourSocksAndDNSHostsGen(t *testing.T) {
 		t.Fatalf("expected detour cycle error, got %v", err)
 	}
 }
+
+func TestHy2PortHoppingAndWireGuardEndpointGen(t *testing.T) {
+	// 1. Hysteria2 端口跳跃（authority 区间 + hop_interval）解析与导出往返
+	hy, err := linkToNode("hy2://secret-pass@jp.example.com:20000-40000/?sni=jp.example.com&hop_interval=30s#JP-Hop")
+	if err != nil || hy.Name != "JP-Hop" || hy.Type() != "hysteria2" {
+		t.Fatalf("hy2 multi-port linkToNode failed: err=%v hy=%+v", err, hy)
+	}
+	if sp, ok := hy.Outbound["server_ports"].([]string); !ok || len(sp) != 1 || sp[0] != "20000:40000" {
+		t.Fatalf("hy2 server_ports unexpected: %#v", hy.Outbound["server_ports"])
+	}
+	if hy.Outbound["hop_interval"] != "30s" {
+		t.Fatalf("hy2 hop_interval unexpected: %#v", hy.Outbound["hop_interval"])
+	}
+	hyLink, err := nodeToShareLink(hy)
+	if err != nil || !strings.Contains(hyLink, "mport=20000-40000") || !strings.Contains(hyLink, "hop_interval=30s") {
+		t.Fatalf("hy2 nodeToShareLink unexpected: err=%v link=%q", err, hyLink)
+	}
+	// Clash YAML 端口跳跃（整数 hop-interval 秒）+ WireGuard 导入
+	clashYAML := `proxies:
+  - {name: "HY2-Clash", type: hysteria2, server: h.example.com, port: 443, ports: "20000-30000,40000", hop-interval: 45, password: pw, sni: h.example.com}
+  - {name: "WG-Clash", type: wireguard, server: 162.159.192.1, port: 2408, ip: 172.16.0.2, private-key: "cHJpdmF0ZWtleTAxMjM0NTY3ODkwMTIzNDU2Nzg5MDE=", public-key: "cHVibGlja2V5MDEyMzQ1Njc4OTAxMjM0NTY3ODkwMTI=", reserved: [1, 2, 3], mtu: 1280}
+`
+	cnodes, _, _, err := parseSubscription([]byte(clashYAML))
+	if err != nil || len(cnodes) != 2 {
+		t.Fatalf("clash hy2+wg parse failed: err=%v nodes=%+v", err, cnodes)
+	}
+	if cnodes[0].Outbound["hop_interval"] != "45s" {
+		t.Fatalf("clash hy2 hop-interval unexpected: %#v", cnodes[0].Outbound["hop_interval"])
+	}
+	if cnodes[1].Type() != "wireguard" {
+		t.Fatalf("clash wg type unexpected: %+v", cnodes[1])
+	}
+
+	// 2. WireGuard .conf 解析 + 分享链接往返 + 链式 detour
+	wgConf := `[Interface]
+PrivateKey = cHJpdmF0ZWtleTAxMjM0NTY3ODkwMTIzNDU2Nzg5MDE=
+Address = 172.16.0.2/32
+MTU = 1280
+Reserved = 1,2,3
+
+[Peer]
+PublicKey = cHVibGlja2V5MDEyMzQ1Njc4OTAxMjM0NTY3ODkwMTI=
+Endpoint = engage.cloudflareclient.com:2408
+`
+	wgNode, err := parseWireGuardConf(wgConf, "WARP-WG")
+	if err != nil || wgNode.Name != "WARP-WG" || wgNode.Type() != "wireguard" {
+		t.Fatalf("parseWireGuardConf failed: err=%v node=%+v", err, wgNode)
+	}
+	wgNode.Outbound["detour"] = "主线路"
+	wgNode.Outbound["listen_port"] = 51820 // 有 detour 时 gen.go 必须自动移除 listen_port
+	wgLink, err := nodeToShareLink(wgNode)
+	if err != nil || !strings.HasPrefix(wgLink, "wireguard://") || !strings.Contains(wgLink, "publickey=") || !strings.Contains(wgLink, "reserved=1%2C2%2C3") || !strings.Contains(wgLink, "detour=") {
+		t.Fatalf("wg nodeToShareLink unexpected: err=%v link=%q", err, wgLink)
+	}
+	wgRound, err := linkToNode(wgLink)
+	if err != nil || wgRound.Type() != "wireguard" || wgRound.Detour() != "主线路" {
+		t.Fatalf("wg share link roundtrip failed: err=%v node=%+v", err, wgRound)
+	}
+
+	// 3. 验证 genSB 通过 sing-box v1.14.11 真实解析器校验：WireGuard 位于 top-level endpoints 且 listen_port 已剥离
+	c := &Config{
+		Enabled:     true,
+		Mode:        "rule",
+		MainGroup:   "主线路",
+		GlobalGroup: "主线路",
+		LogLevel:    "warn",
+		TProxyPort:  7893,
+		DNSPort:     1053,
+		FwMark:      0x7a,
+		RouteTable:  100,
+		Nodes:       []Node{hy, wgNode},
+		Groups: []Group{
+			{Name: "主线路", Type: "select", Members: []string{"JP-Hop"}},
+			{Name: "落地", Type: "select", Members: []string{"WARP-WG"}},
+		},
+	}
+	c.LAN.Iface = "br-lan"
+	c.LAN.CIDR = []string{"192.168.1.0/24"}
+	c.ClashAPI.Listen = "127.0.0.1:9090"
+	c.ClashAPI.Secret = "secret"
+	c.RuleSets.Dir = t.TempDir()
+	c.applyDefaults()
+	c.computeEff()
+	if err := c.validate(); err != nil {
+		t.Fatalf("hy2+wg config validate failed: %v", err)
+	}
+	data, err := genSB(c)
+	if err != nil {
+		t.Fatalf("genSB(hy2+wg) failed sing-box 1.14.11 check: %v\n%s", err, string(data))
+	}
+	var parsed map[string]any
+	if err := json.Unmarshal(data, &parsed); err != nil {
+		t.Fatal(err)
+	}
+	eps, _ := parsed["endpoints"].([]any)
+	if len(eps) != 1 {
+		t.Fatalf("expected 1 top-level wireguard endpoint, got %#v", parsed["endpoints"])
+	}
+	ep0, _ := eps[0].(map[string]any)
+	if ep0["type"] != "wireguard" || ep0["tag"] != "WARP-WG" || ep0["detour"] != "主线路" {
+		t.Fatalf("wireguard endpoint fields unexpected: %#v", ep0)
+	}
+	if _, hasLP := ep0["listen_port"]; hasLP {
+		t.Fatalf("wireguard endpoint with detour must strip listen_port: %#v", ep0)
+	}
+}
+
+func TestLANProxyAndCNBypassExclude(t *testing.T) {
+	dir := t.TempDir()
+	// 写入真实二进制 geoip-cn.srs（含腾讯云海外误判段 43.168.0.0/14 与常规国内段 223.5.5.0/24）
+	var cnBuf bytes.Buffer
+	if err := srs.Write(&cnBuf, option.PlainRuleSet{
+		Rules: []option.HeadlessRule{{
+			Type: "default",
+			DefaultOptions: option.DefaultHeadlessRule{
+				IPCIDR: []string{"43.168.0.0/14", "223.5.5.0/24"},
+			},
+		}},
+	}, 3); err != nil {
+		t.Fatalf("srs.Write geoip-cn failed: %v", err)
+	}
+	os.WriteFile(filepath.Join(dir, "geoip-cn.srs"), cnBuf.Bytes(), 0o600)
+
+	c := &Config{
+		Enabled:         true,
+		Mode:            "rule",
+		MainGroup:       "主线路",
+		GlobalGroup:     "主线路",
+		LogLevel:        "warn",
+		TProxyPort:      7893,
+		DNSPort:         1053,
+		FwMark:          0x7a,
+		RouteTable:      100,
+		CNBypassExclude: []string{"43.168.0.0/14"},
+		LANProxy: LANProxyConf{
+			Enabled:  true,
+			Port:     7892,
+			Username: "home",
+			Password: "pw",
+		},
+		Nodes: []Node{
+			{Name: "hk1", Outbound: M{"type": "vless", "server": "hk.example.com", "server_port": 443, "uuid": "00000000-0000-0000-0000-000000000000"}},
+		},
+		Groups: []Group{
+			{Name: "主线路", Type: "select", Members: []string{"hk1"}},
+		},
+	}
+	c.LAN.Iface = "br-lan-nonexistent-test"
+	c.LAN.CIDR = []string{"192.168.10.0/24"}
+	c.ClashAPI.Listen = "127.0.0.1:9090"
+	c.ClashAPI.Secret = "secret"
+	c.RuleSets.Dir = dir
+	c.applyDefaults()
+	c.computeEff()
+	if err := c.validate(); err != nil {
+		t.Fatalf("valid lan_proxy + cn_bypass_exclude rejected: %v", err)
+	}
+
+	// 1. 验证 sing-box 配置：lan-mixed 严格绑定 LAN IP（绝非 0.0.0.0）、含鉴权与排除段路由
+	data, err := genSB(c)
+	if err != nil {
+		t.Fatalf("genSB(lan_proxy+exclude) failed: %v", err)
+	}
+	s := string(data)
+	if strings.Contains(s, `"0.0.0.0"`) {
+		t.Fatalf("lan-mixed must NEVER listen on 0.0.0.0")
+	}
+	for _, want := range []string{`"tag": "lan-mixed"`, `"listen": "192.168.10.1"`, `"listen_port": 7892`, `"username": "home"`, `"43.168.0.0/14"`} {
+		if !strings.Contains(s, want) {
+			t.Fatalf("expected %s in sing-box config:\n%s", want, s)
+		}
+	}
+
+	// 2. 验证 nftables：43.168.0.0/14 出现在 nobypass4 集合中（排在 @cn4 直连绕过之前）
+	nft := buildNft(c)
+	if !strings.Contains(nft, "set nobypass4") || !strings.Contains(nft, "43.168.0.0/14") {
+		t.Fatalf("expected 43.168.0.0/14 in nft nobypass4:\n%s", nft)
+	}
+
+	// 3. 验证路由诊断：43.168.1.10 跳过 geoip-cn 走主线路，223.5.5.5 仍走 geoip-cn 直连
+	rule1, out1, _ := diagnoseRuleEx(c, "overseas.tencent.test", []string{"43.168.1.10"}, "", "", true)
+	if out1 != "主线路" || !strings.Contains(rule1, "排除") {
+		t.Fatalf("expected excluded IP to route to 主线路, got rule=%q out=%q", rule1, out1)
+	}
+	_, out2, _ := diagnoseRuleEx(c, "alidns.test", []string{"223.5.5.5"}, "", "", true)
+	if out2 != "direct" {
+		t.Fatalf("expected normal CN IP to stay direct, got out=%q", out2)
+	}
+
+	// 4. 端口冲突与无用户名密码校验
+	cBad := *c
+	cBad.LANProxy.Port = c.TProxyPort
+	if err := cBad.validate(); err == nil {
+		t.Fatalf("expected port conflict validation error")
+	}
+	cBad2 := *c
+	cBad2.LANProxy.Username = ""
+	cBad2.LANProxy.Password = "only-pw"
+	if err := cBad2.validate(); err == nil {
+		t.Fatalf("expected username-required validation error")
+	}
+}

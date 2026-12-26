@@ -17,16 +17,36 @@ import (
 type M = map[string]any
 
 const (
-	tagTProxy = "tproxy-in"
-	tagMixed  = "mixed-in"
-	tagDNSIn  = "dns-in"
-	tagDNSCN  = "dns-cn"
-	tagDNSRem = "dns-remote"
-	rsSite    = "geosite-cn"
-	rsIP      = "geoip-cn"
-	tagProbe  = "probe-in"
-	probeTag  = "tl-probe" // 隐藏 selector：包含全部节点，只给看门狗吞吐探测用
+	tagTProxy   = "tproxy-in"
+	tagMixed    = "mixed-in"
+	tagLANMixed = "lan-mixed"
+	tagDNSIn    = "dns-in"
+	tagDNSCN    = "dns-cn"
+	tagDNSRem   = "dns-remote"
+	rsSite      = "geosite-cn"
+	rsIP        = "geoip-cn"
+	tagProbe    = "probe-in"
+	probeTag    = "tl-probe" // 隐藏 selector：包含全部节点，只给看门狗吞吐探测用
 )
+
+// lanProxyListenIP 返回局域网代理监听地址：优先 LAN 接口实际 IPv4，无接口时回退 LAN CIDR 首个主机地址，绝不返回 0.0.0.0。
+func lanProxyListenIP(c *Config) string {
+	if ip := lanSelfIP(c); ip != "" {
+		return ip
+	}
+	for _, raw := range c.LAN.CIDR {
+		if p, err := parsePrefix(raw); err == nil && p.Addr().Is4() {
+			a := p.Masked().Addr()
+			if p.Bits() <= 30 {
+				a = a.Next()
+			}
+			if a.IsValid() && !a.IsUnspecified() {
+				return a.String()
+			}
+		}
+	}
+	return "127.0.0.1"
+}
 
 // buildSingBox 把 TinyLane 配置翻译成 sing-box 1.14 配置。
 func buildSingBox(c *Config) (M, error) {
@@ -36,14 +56,25 @@ func buildSingBox(c *Config) (M, error) {
 		M{"type": "direct", "tag": "direct", "connect_timeout": fmt.Sprintf("%ds", c.DirectTimeoutS)},
 		M{"type": "block", "tag": "block"},
 	}
+	var endpoints []any
 	for _, n := range c.Nodes {
 		ob := M{}
 		for k, v := range n.Outbound {
 			ob[k] = v
 		}
 		ob["tag"] = n.Name
+		if n.Type() == "wireguard" {
+			// sing-box 1.14 要求 WireGuard 放在顶层 endpoints，且 listen_port 与 detour 互斥
+			if n.Detour() != "" {
+				delete(ob, "listen_port")
+			} else if _, ok := ob["domain_resolver"]; !ok {
+				ob["domain_resolver"] = tagDNSCN
+			}
+			endpoints = append(endpoints, ob)
+			continue
+		}
 		if n.Type() == "hysteria2" && n.mtuFix() {
-			// QUICOptions 在 sing-box 1.14.4 中内嵌（flatten）在 hysteria2 出站顶层：
+			// QUICOptions 在 sing-box 1.14 中内嵌（flatten）在 hysteria2 出站顶层：
 			// option/hysteria2.go Hysteria2OutboundOptions{ ... QUICOptions ... }
 			ob["initial_packet_size"] = c.HY2MTUFix.InitialPacketSize
 			ob["disable_path_mtu_discovery"] = c.HY2MTUFix.DisablePMTUD
@@ -86,6 +117,13 @@ func buildSingBox(c *Config) (M, error) {
 		h, p, _ := strings.Cut(c.MixedListen, ":")
 		port, _ := strconv.Atoi(p)
 		inbounds = append(inbounds, M{"type": "mixed", "tag": tagMixed, "listen": h, "listen_port": port})
+	}
+	if c.LANProxy.Enabled {
+		lp := M{"type": "mixed", "tag": tagLANMixed, "listen": lanProxyListenIP(c), "listen_port": c.LANProxy.Port}
+		if u := strings.TrimSpace(c.LANProxy.Username); u != "" {
+			lp["users"] = []any{M{"username": u, "password": c.LANProxy.Password}}
+		}
+		inbounds = append(inbounds, lp)
 	}
 	if c.ProbeListen != "" && len(c.Nodes) > 0 {
 		h, p, _ := strings.Cut(c.ProbeListen, ":")
@@ -190,9 +228,23 @@ func buildSingBox(c *Config) (M, error) {
 	// 7. 国内域名 / 国内 IP → 直连
 	add(M{"domain_suffix": []string{"cn"}, "outbound": "direct"})
 	add(M{"rule_set": []string{rsSite}, "outbound": "direct"})
-	// mixed 入站（测试用）目标是域名：按 DNS 规则解析一次（国内结果才直连，被污染的国外结果回落 DoH），供 geoip 判断；tproxy 目标本来就是 IP
+	// mixed 入站（本地 / 局域网代理）目标是域名：按 DNS 规则解析一次（国内结果才直连，被污染的国外结果回落 DoH），供排除段与 geoip 判断；tproxy 目标本来就是 IP
+	var mixedTags []string
 	if c.MixedListen != "" {
-		add(M{"inbound": []string{tagMixed}, "action": "resolve", "strategy": "ipv4_only"})
+		mixedTags = append(mixedTags, tagMixed)
+	}
+	if c.LANProxy.Enabled {
+		mixedTags = append(mixedTags, tagLANMixed)
+	}
+	if len(mixedTags) > 0 {
+		add(M{"inbound": mixedTags, "action": "resolve", "strategy": "ipv4_only"})
+	}
+	if len(c.CNBypassExclude) > 0 {
+		// 排除被误判进 geoip-cn 的海外云段（如腾讯云海外 43.168.0.0/14）：跳过 geoip-cn 直连，走设备国外组或默认主组
+		for _, g := range sortedKeys(devIntl) {
+			add(M{"source_ip_cidr": devIntl[g], "ip_cidr": c.CNBypassExclude, "outbound": g})
+		}
+		add(M{"ip_cidr": c.CNBypassExclude, "outbound": c.MainGroup})
 	}
 	add(M{"rule_set": []string{rsIP}, "outbound": "direct"})
 	// 8. 设备=国外走某组：排在国内直连之后、默认出口之前（nft 层不进 nobypass_src，国内 IP 照常内核直连）
@@ -291,14 +343,18 @@ func buildSingBox(c *Config) (M, error) {
 		exp["cache_file"] = M{"enabled": true, "path": c.CacheFile, "store_rdrc": false}
 	}
 
-	return M{
+	sb := M{
 		"log":          M{"level": c.LogLevel, "timestamp": true},
 		"dns":          dns,
 		"inbounds":     inbounds,
 		"outbounds":    outbounds,
 		"route":        route,
 		"experimental": exp,
-	}, nil
+	}
+	if len(endpoints) > 0 {
+		sb["endpoints"] = endpoints
+	}
+	return sb, nil
 }
 
 func modeName(m string) string {
@@ -437,6 +493,11 @@ func buildNft(c *Config) string {
 				if p, err := parsePrefix(x); err == nil && p.Addr().Is4() {
 					dst = append(dst, p.Masked().String())
 				}
+			}
+		}
+		for _, x := range c.CNBypassExclude {
+			if p, err := parsePrefix(x); err == nil && p.Addr().Is4() {
+				dst = append(dst, p.Masked().String())
 			}
 		}
 		w("\tset nobypass_src {\n\t\ttype ipv4_addr\n\t\tflags interval\n%s\t}\n", elems(collapse(srcIP)))

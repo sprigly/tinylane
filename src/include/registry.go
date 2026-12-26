@@ -28,10 +28,17 @@ import (
 	"github.com/sagernet/sing-box/protocol/tuic"
 	"github.com/sagernet/sing-box/protocol/anytls"
 	"github.com/sagernet/sing-box/protocol/tun"
+	"github.com/sagernet/sing-box/protocol/wireguard"
 )
 
 func Context(ctx context.Context) context.Context {
-	return box.Context(ctx, InboundRegistry(), OutboundRegistry(), endpoint.NewRegistry(), DNSTransportRegistry(), ServiceRegistry(), certificate.NewRegistry())
+	return box.Context(ctx, InboundRegistry(), OutboundRegistry(), EndpointRegistry(), DNSTransportRegistry(), ServiceRegistry(), certificate.NewRegistry())
+}
+
+func EndpointRegistry() *endpoint.Registry {
+	r := endpoint.NewRegistry()
+	wireguard.RegisterEndpoint(r)
+	return r
 }
 
 func InboundRegistry() *inbound.Registry {
