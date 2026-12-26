@@ -120,8 +120,8 @@ jobs:
           set -e
           [ -f "$RUNNER_TEMP/m6d-stress.txt" ] && cat "$RUNNER_TEMP/m6d-stress.txt"
           if [ "$RC" -ne 0 ]; then
-            grep -nE '--- FAIL:|FAIL\t|\.go:[0-9]+:' "$RUNNER_TEMP/gotest.log" | tail -n 25 | while IFS= read -r ln; do
-              echo "::error::${ln}"
+            (grep -nE '--- FAIL:|FAIL[[:space:]]|\.go:[0-9]+:' "$RUNNER_TEMP/gotest.log" || tail -n 25 "$RUNNER_TEMP/gotest.log") | tail -n 25 | while IFS= read -r ln; do
+              echo "::error title=go-test::${ln}"
             done
             exit "$RC"
           fi

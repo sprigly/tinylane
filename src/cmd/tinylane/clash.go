@@ -592,6 +592,8 @@ func strList(v any) []string {
 			return nil
 		}
 		return []string{x}
+	case []string:
+		return x
 	case []any:
 		var out []string
 		for _, i := range x {
